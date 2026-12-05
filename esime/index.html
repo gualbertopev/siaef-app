@@ -113,7 +113,11 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V31 (sobre SIAEF_PWA_UI_V30, SIAEF_PWA_UI_V29)
+  MARCA: SIAEF_PWA_UI_V32 (sobre SIAEF_PWA_UI_V31, SIAEF_PWA_UI_V30)
+
+  V32. El titulo decia el grupo anterior. Al volver a la portada el titulo se
+  quedaba con el grupo de antes y elegir otro no lo cambiaba: se cargaba el
+  grupo correcto pero arriba decia el anterior. Ahora el titulo se pone al elegir.
 
   V31. App instalable. En la portada, «📲 Instalar la app rápida» (solo en
   la página de siempre) da el enlace con la dirección del script y la clave;
@@ -1104,6 +1108,7 @@ function elegirGrupo(g){
   $('volver').style.display = '';
   $('informe').style.display = '';
   $('grupo').value = g;
+  $('h1').textContent = tituloGrupo();   // V32: antes se quedaba el del grupo anterior
   cambioGrupo();
 }
 
