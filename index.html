@@ -14,7 +14,8 @@
    fetch (doPost con clave) en lugar de google.script.run. Lo que no se puede
    enviar por falta de señal se guarda en el teléfono y se manda solo después. */
 (function () {
-  var CFG = 'siaef_app', COLA = 'siaef_app_cola', CACHE = 'siaef_app_cache|', ERR = 'siaef_app_errores';
+  var NS = '';   // '' en la app del IEMS, '_esime' en la de la ESIME: cada app guarda lo suyo
+  var CFG = 'siaef_app' + NS, COLA = 'siaef_app_cola' + NS, CACHE = 'siaef_app_cache' + NS + '|', ERR = 'siaef_app_errores' + NS;
   var C = {}; try { C = JSON.parse(localStorage.getItem(CFG) || '{}'); } catch (e) {}
   var h = location.hash.replace(/^#/, '');
   if (/(^|&)k=/.test(h)) {   // el enlace de instalación trae la dirección del script y la clave
@@ -2647,7 +2648,7 @@ function pintarFoto(){
 /* SIAEF_APP_POST_V1 — la app recuerda dónde te quedaste (grupo y pantalla) y
    atiende los atajos del icono (?ir=foto, ?ir=nota, ?ir=aula, ?ir=lista). */
 (function () {
-  var K = 'siaef_app_estado', ir = (new URLSearchParams(location.search)).get('ir') || '';
+  var K = 'siaef_app_estado' + '', ir = (new URLSearchParams(location.search)).get('ir') || '';
   function est() { try { return JSON.parse(localStorage.getItem(K) || '{}'); } catch (e) { return {}; } }
   function guardar(o) { try { var e = est(); for (var k in o) e[k] = o[k]; e.t = Date.now(); localStorage.setItem(K, JSON.stringify(e)); } catch (x) {} }
   function envolver(nombre, despues) {

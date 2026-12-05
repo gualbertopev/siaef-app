@@ -1,0 +1,2682 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#7a1f3d">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
+<title>sIAef ESIME</title>
+<script>
+/* SIAEF_APP_SHIM_V1 — la app instalada (PWA) habla con el script de Google por
+   fetch (doPost con clave) en lugar de google.script.run. Lo que no se puede
+   enviar por falta de señal se guarda en el teléfono y se manda solo después. */
+(function () {
+  var NS = '_esime';   // '' en la app del IEMS, '_esime' en la de la ESIME: cada app guarda lo suyo
+  var CFG = 'siaef_app' + NS, COLA = 'siaef_app_cola' + NS, CACHE = 'siaef_app_cache' + NS + '|', ERR = 'siaef_app_errores' + NS;
+  var C = {}; try { C = JSON.parse(localStorage.getItem(CFG) || '{}'); } catch (e) {}
+  var h = location.hash.replace(/^#/, '');
+  if (/(^|&)k=/.test(h)) {   // el enlace de instalación trae la dirección del script y la clave
+    var p = new URLSearchParams(h); if (p.get('u')) C.u = p.get('u'); if (p.get('k')) C.k = p.get('k');
+    try { localStorage.setItem(CFG, JSON.stringify(C)); } catch (e) {}
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  }
+  window.SIAEF_APP = true;
+  var ESCRIBE = { api_guardar: 1, api_guardar_diario: 1, api_guardar_sesion_aio: 1, api_revisar: 1, api_valorar: 1, api_anotar: 1, api_guardar_equipos: 1, api_nota: 1, api_pizarron_subir: 1 };
+  var SIN_COPIA = { api_pizarron_hoy: 1, api_app_clave: 1 };
+  function red(m) { var e = new Error(m); e.red = true; return e; }
+  function post(fn, args) {
+    if (!C.u || !C.k) return Promise.reject(new Error('Falta configurar la app: ábrela una vez desde el botón 📲 de la página de siempre.'));
+    var ctl = window.AbortController ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, fn === 'api_pizarron_subir' ? 90000 : 30000);
+    return fetch(C.u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: C.k, fn: fn, args: args }), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { clearTimeout(to); if (!r.ok) throw red('HTTP ' + r.status); return r.json(); }, function (e) { clearTimeout(to); throw red((e && e.message) || 'sin conexión'); })
+      .then(function (j) { if (!j.ok) { var er = new Error(j.error || 'Error'); er.clave = !!j.clave; throw er; } return j.r; });
+  }
+  function leer(k, def) { try { var v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
+  function poner(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  function cola() { return leer(COLA, []); }
+  function llamar(fn, args) {
+    return post(fn, args).then(function (r) {
+      if (!ESCRIBE[fn] && !SIN_COPIA[fn]) poner(CACHE + fn + '|' + JSON.stringify(args), r);   // copia para cuando no haya señal
+      ponerRed(false); return r;
+    }, function (e) {
+      if (!e.red) throw e;
+      ponerRed(true);
+      if (ESCRIBE[fn]) {
+        var q = cola(); q.push({ fn: fn, args: args, t: Date.now() });
+        if (!poner(COLA, q)) throw new Error('Sin señal y sin espacio en el teléfono para guardarlo. Inténtalo con señal.');
+        pintarCola();
+        return { ok: true, enCola: true, mensaje: '📶 Sin señal: quedó guardado en el teléfono y se enviará solo cuando vuelva la señal.' };
+      }
+      var v = leer(CACHE + fn + '|' + JSON.stringify(args), null);
+      if (v !== null) return v;
+      if (fn === 'api_pizarron_hoy') return { fotos: [] };   // sin señal: las fotos que tomes se guardan y se suben solas
+      throw new Error('Sin señal, y esta pantalla todavía no tiene una copia en el teléfono.');
+    });
+  }
+  var enviando = false;
+  function enviarCola() {
+    var q = cola(); pintarCola(); if (enviando || !q.length || !C.u) return; enviando = true;
+    var x = q[0];
+    post(x.fn, x.args).then(function (r) {
+      var q2 = cola(); q2.shift(); poner(COLA, q2); enviando = false; ponerRed(false);
+      if (r && r.ok === false) anotarError(x, r.mensaje);
+      enviarCola();
+    }, function (e) {
+      enviando = false;
+      if (e.red) { ponerRed(true); pintarCola(); return; }
+      var q2 = cola(); q2.shift(); poner(COLA, q2); anotarError(x, e.message); enviarCola();
+    });
+  }
+  function anotarError(x, m) { var l = leer(ERR, []); l.push({ fn: x.fn, t: x.t, m: m }); poner(ERR, l.slice(-20)); }
+  var sinRed = false;
+  function ponerRed(v) { if (sinRed !== v) { sinRed = v; pintarCola(); } }
+  function pintarCola() {
+    var n = cola().length, er = leer(ERR, []).length, b = document.getElementById('app-cola');
+    if (!document.body) return;
+    if (!b) { b = document.createElement('button'); b.id = 'app-cola'; b.type = 'button';
+      b.style.cssText = 'position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:60;border:0;border-radius:18px;padding:7px 12px;font:600 13px system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25)';
+      b.addEventListener('click', function () {
+        var l = leer(ERR, []);
+        if (l.length && confirm('No se pudieron guardar ' + l.length + ' envío(s):\n\n' + l.map(function (z) { return '• ' + z.fn.replace('api_', '') + ': ' + z.m; }).join('\n') + '\n\n¿Borrar esta lista?')) poner(ERR, []);
+        enviarCola();
+      });
+      document.body.appendChild(b); }
+    if (!n && !er && !sinRed) { b.style.display = 'none'; return; }
+    b.style.display = '';
+    b.style.background = er ? '#c1121f' : n ? '#e9a100' : '#6b7280'; b.style.color = '#fff';
+    b.textContent = n ? '⏳ ' + n + ' por enviar' + (sinRed ? ' · sin señal' : '') : er ? '⚠ ' + er + ' sin guardar' : '📶 sin señal';
+  }
+  window.addEventListener('online', enviarCola);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) enviarCola(); });
+  setInterval(enviarCola, 30000);
+  document.addEventListener('DOMContentLoaded', function () { pintarCola(); setTimeout(enviarCola, 1500); });
+  function corredor(ok, mal, uo) {
+    return new Proxy({}, { get: function (t, n) {
+      if (n === 'withSuccessHandler') return function (f) { return corredor(f, mal, uo); };
+      if (n === 'withFailureHandler') return function (f) { return corredor(ok, f, uo); };
+      if (n === 'withUserObject') return function (o) { return corredor(ok, mal, o); };
+      return function () {
+        var a = [].slice.call(arguments);
+        llamar(String(n), a).then(function (r) { if (ok) ok(r, uo); }, function (e) { if (mal) mal(e, uo); else if (window.console) console.error(e); });
+      };
+    } });
+  }
+  window.google = window.google || {};
+  window.google.script = { get run() { return corredor(null, null, null); } };
+  window.SIAEF_APP_ENVIAR = enviarCola;
+})();
+</script>
+
+<meta charset="utf-8">
+<!--
+  index.html — Pase de lista sIAef
+  MARCA: SIAEF_PWA_UI_V31 (sobre SIAEF_PWA_UI_V30, SIAEF_PWA_UI_V29)
+
+  V31. App instalable. En la portada, «📲 Instalar la app rápida» (solo en
+  la página de siempre) da el enlace con la dirección del script y la clave;
+  la app (movil/app, en GitHub Pages) es esta misma pantalla, a pantalla
+  completa, que recuerda dónde te quedaste y guarda lo pendiente sin señal.
+
+  V30. Proporciones. Firefox en Android «infla» el texto chico de los
+  bloques largos (font inflation): las notas grises salian mas grandes que
+  los nombres y los botones enormes. Se apaga (text-size-adjust) y se
+  afinan tamanos: barra de acciones con desvanecido a la derecha (se
+  desliza), avisos compactos, una sola escala de letra.
+
+  V29. Fotos del pizarron. Boton «Pizarrón»: tomar foto (o elegir de la
+  galeria), achicarla a 1600 px, «limpiar pizarrón» opcional (fondo blanco
+  parejo y trazos mas marcados), autor (profesor o un estudiante) y nota.
+  Se guarda en Drive (Mi unidad/sIAef pizarrón/<grupo>/<fecha>) con
+  api_pizarron_subir; sIAef la toma de la carpeta sincronizada.
+
+  V28. Equipos «homogeneo con apoyo»: el tramo de abajo se mezcla
+  intercalando alto y bajo con los mismos tamanos (igual que en R, AULA_V2).
+
+  V27. Elegir un grupo abría otro y había que intentarlo dos veces:
+  - Al abrir, el aviso de Google o el navegador reacomodan la página y las
+    tarjetas se mueven bajo el dedo. Un toque sobre una tarjeta que se acaba
+    de mover, o que cambió de lugar entre que el dedo bajó y se levantó, ya
+    no cuenta: se pide tocar otra vez.
+  - Una carga lenta de un grupo anterior ya no pinta encima del grupo que
+    elegiste: solo cuenta la respuesta de la última carga.
+
+  V26. El aviso de Google sobre las apps de Apps Script tapaba los logos en el
+  celular: la portada deja espacio arriba cuando la pantalla es angosta.
+
+  V25. Solo textos: las indicaciones dicen dónde están ahora las cosas en
+  sIAef (Clase de hoy → paso). No cambia nada más.
+
+  V24. IDENTIDAD. Portada nueva con el logo de sIAef y, en la ESIME, el logo
+  oficial de la escuela (van dentro de la pagina, sin Drive). En la ESIME
+  la app toma los colores del logo: verde ESIME y gris acero.
+
+  V23. NOTAS DE LA CLASE (con Codigo.gs V18). Boton «Nota»: lo que no cabe
+  en otro rubro (tipo, estudiante opcional, para todos los grupos). Van a la
+  bandeja de sIAef (Clase de hoy -> Notas).
+
+  V22. EN EL AULA (con Codigo.gs V17). Boton «En el aula»: dado de
+  participacion entre los presentes de la sesion guardada (favorece a quien
+  menos ha participado; no repite en la ronda; «Participo» anota) y equipos
+  del momento (homogeneo con apoyo, homogeneo, mixto o azar), con parejas
+  dentro de cada equipo. Mismo algoritmo que core/aula.R de sIAef.
+
+  V21. COLORES DEL TEMA BIBLIOTECA de sIAef: fondo de papel, guinda como
+  acento, titulos con serifa y los colores de estado de la app (verde,
+  ambar, azul pizarra, rojo ladrillo). Solo cambia el aspecto.
+
+  V20. INSTITUCION. Si la hoja dice institucion = esime (pestana Config, la
+  escribe sIAef), no hay tutorias ni asesorias: la portada solo muestra los
+  grupos, el boton Tutorias desaparece y el unico tipo de sesion es Clase.
+
+  V19. DISENO. Portada con cabecera propia (saludo, fecha) y los grupos en
+  tarjetas de dos columnas; «Armar tutoria» es una tarjeta mas. Al entrar a
+  un grupo la cabecera es compacta: boton atras, «Grupo 111», fecha y tipo
+  en una sola linea, y las herramientas (Informe, Que se vio, Registro AIO,
+  Revisar tareas...) en una tira que se desliza en vez de partirse en
+  renglones. El candado vuelve a tener su estilo.
+
+  V18. REVISION PRESENCIAL. Boton «Revisar tareas» (clase o asesoria): eliges
+  la tarea presencial que sIAef publico y marcas a cada quien «Revisada» o
+  «No la hizo», con puntos opcionales. Se guarda en la pestana Revisiones;
+  sIAef la trae al abrir. Lo marcado se respalda en el telefono hasta que
+  llega a la hoja.
+
+  V17. ¿LISTO PARA EL REEXAMEN? En asesoria, quien debe reexamen muestra sus
+  partes ("U1 · parte 3"). Tocar una parte la cambia: sin valorar -> listo ->
+  otra sesion -> sin valorar. Se guarda al momento (api_valorar). Ir a la
+  asesoria es necesario pero no basta; esto no es calificacion.
+  V17b. ¿SE RESOLVIO? En asesoria, a quien no debe reexamen y esta convocado
+  o marcado presente: un boton «¿Se resolvió?» -> resuelto -> necesita
+  seguimiento -> sin valorar. Sin motivo a la vista.
+
+  V16. El boton se llama "Registro AIO": lo que captura es el registro de
+  sesion; la rejilla es el juicio periodico que se hace en sIAef.
+
+  V15. REGISTRO DE SESION AIO. Boton "Rejilla AIO" en clase y en asesoria:
+  se elige la ficha de orientacion (pestana Fichas, la escribe sIAef) y, por
+  estudiante, el PASO donde se rompio la accion y el NIVEL DE AYUDA (N0 a
+  N4). Quien no se observo se deja vacio: no se rellena. Los que estan en el
+  aula salen primero. Se guarda la ficha completa (Codigo.gs V10) con el
+  mismo respaldo local que el pase de lista.
+
+  V14. ANOTACIONES DEL AULA. Cada fila tiene un boton de lapiz (con cuantas
+  anotaciones lleva hoy). Abre, debajo de la fila, un editor corto: de que
+  trata (Participo, Logro, Dificultad, Actitud, Incidencia, Otra), el
+  contenido si aplica y una nota. Se guarda al momento, aparte del pase de
+  lista, en la pestana Anotaciones (Codigo.gs V9), y se puede borrar.
+  Con el candado puesto no se abre: es lo mismo que proteger las marcas.
+
+  V13. (a) LA TUTORIA TAMBIEN EMPIEZA EN FALTA, como la clase (decision del
+  docente): se toca a quien SI esta. Aplica la misma confirmacion: guardar
+  con nadie presente pide confirmar.
+  (b) DIARIO DE CLASE: "Que se vio". Despues de guardar el pase de lista de
+  una CLASE se abre solo; tambien con el boton "Que se vio". Muestra los
+  contenidos del grupo (pestana Temario, la escribe sIAef), con el que sigue
+  ya propuesto, y por cada uno T (terminado), A (avanzo, sigue la proxima),
+  I (solo se inicio). "Sin avance de temario" para examen, evento o repaso.
+  Los ya terminados van plegados al final. Mismo respaldo local que el pase
+  de lista: lo marcado no se pierde si cae la red.
+
+  V12. ASESORIA OBLIGATORIA. Quien debe asesoria por no cubrir un examen
+  sale primero, con la marca "obligatoria" en rojo: asistir es requisito
+  de su reexamen. Orden: obligatoria, llamado, convocado, resto.
+
+  Cinco decisiones sostienen esta pantalla:
+
+    1. EN CLASE Y EN TUTORIA TODOS EMPIEZAN EN FALTA (V10 y V13, decision
+       del docente). Se toca a quien SI esta. Asi un pase de lista a
+       medias no registra como presente a quien nunca se miro.
+
+       Dos consecuencias, cuidadas a proposito:
+       - El motivo de una falta solo se abre en las faltas que el docente
+         marca (o al tocar otra vez la F de una fila que ya esta en falta).
+         Abrirlo en las 31 filas de entrada haria la lista inmanejable.
+       - Guardar sin tocar nada ahora significa "faltaron todos". Por eso, si
+         en una clase nadie esta en Presente ni Retardo, se pide confirmacion
+         antes de guardar: un roce no puede registrar al grupo entero ausente.
+
+    2. EN ASESORIA NADIE ASISTE POR OMISION. Es voluntaria: arrancar con el
+       grupo entero en Presente afirmaria algo que no ocurrio. Arranca en
+       "No aplica" y se marca a quien llego.
+
+    3. COLOR POR TIPO. Clase azul, asesoria verde, tutoria morado. Capturar
+       una clase creyendo que era tutoria crea una sesion falsa que despues
+       hay que borrar, y el color es lo unico que se ve sin leer nada.
+
+    4. RESPALDO ANTES DE ENVIAR. Cada toque se guarda en el propio telefono
+       antes de intentar mandarlo. Si la red se cae a media clase, el pase de
+       lista no se pierde. El respaldo se borra solo cuando el servidor
+       confirma.
+
+    5. UNA TUTORIA ES OTRO GRUPO. La forman estudiantes de varios grupos, y a
+       veces alguno al que este docente no da clase. Se arma desde aqui
+       eligiendo de los grupos cargados, y se guarda como un valor mas de
+       Grupo, de modo que pasar lista funciona igual. El tipo queda atado: en
+       una tutoria no se puede capturar una clase, ni al reves.
+
+    6. LA PANTALLA NO INVITA A TOCAR ANTES DE ESTAR LISTO. Se abre en una
+       PORTADA con los grupos, y al elegir uno las filas salen BLOQUEADAS: se
+       ven, pero no responden hasta pulsar "Pasar lista". Antes la sesion se
+       abria sola en un grupo cualquiera y bastaba un roce para marcar a
+       alguien; con 31 filas y sin aviso, ese error no se nota.
+
+       Es el modelo del propio SGIE, que tiene las casillas deshabilitadas
+       hasta que se abre una columna para editar. Imitar la convencion de la
+       plataforma con la que se va a cruzar el dato es mejor que inventar otra.
+
+    7. EL NOMBRE EN SU PROPIA LINEA. Cuatro botones de 38 pixeles dejaban unos
+       150 para el nombre, y "MANRIQUE MARTINEZ ALEJANDRA VALENTINA" necesita
+       el doble: se cortaba justo donde hace falta para reconocer a alguien.
+       Ahora el nombre ocupa el ancho completo arriba y los botones van debajo,
+       a la derecha.
+
+       Se descartaron dos alternativas. Abreviar a iniciales pierde lo unico
+       que sirve para identificar a una persona de un vistazo. Y un solo boton
+       que cicle P-R-J-F ahorra espacio pero convierte un toque preciso en
+       tres, y tras un roce no se sabe en que estado quedo.
+
+    8. LA TUTORIA SE ARMA DESDE LA PORTADA Y SE PASA LISTA COMO UN GRUPO.
+       El V7 escondia el boton de guardar en la portada y no lo devolvia al
+       abrir el panel de tutorias, asi que armar una tutoria desde ahi no se
+       podia guardar: no habia con que. Se arreglo, y el panel ahora dice en
+       una linea que pasa despues de guardar, porque el paso siguiente no era
+       adivinable desde la pantalla.
+
+    9. EN ASESORIA SE VE A QUIEN SE CONVOCO. sIAef deja en Drive la lista de
+       convocados (Codigo.gs V4, api_convocados). Al pasar lista de una
+       asesoria, los convocados salen ARRIBA, con una marca: "llamado" si fue
+       llamado expreso del docente, "convocado" si no. Debajo va el resto del
+       grupo, para quien llegue por su cuenta. Arriba se dice cuantos
+       convocados hay y cuantos ya llegaron.
+
+       Nada cambia de estado por estar convocado: siguen en "No aplica" hasta
+       que se les marque. Convocar no es asistir.
+
+       Sin el motivo: la pantalla se ve en el aula. Y si Drive falla, se avisa
+       y el pase de lista funciona como antes.
+
+   10. INFORMES DE ASISTENCIA (V11), del grupo y de cada estudiante, tambien
+       en tutorias. El calculo vive en Codigo.gs (api_informe) con la misma
+       regla que sIAef; aqui solo se dibuja, con SVG propio y sin librerias,
+       para que cargue con mala senal.
+       - GRUPO: tres cifras (clases, promedio, en alerta), una linea con el
+         porcentaje en el aula de cada clase, la lista de peor a mejor con
+         barra y alerta, y las asesorias con convocados y llegados.
+       - ESTUDIANTE: sus cifras, una TIRA de puntos -una clase por punto, con
+         el color de su estado- y sus asesorias. La tira es lo que un
+         porcentaje esconde: si falta los lunes, o si dejo de venir.
+       - MODO DISCRETO por omision: numero de lista e iniciales. La pantalla
+         se ve en el aula; los nombres se muestran con un toque.
+       - Periodo: todo el semestre o las ultimas 4 semanas.
+       No es el informe oficial: el celular no conoce los dias atipicos que
+       se marcan en sIAef. Se dice en la pantalla.
+
+  NO HAY LECTOR DE CREDENCIALES. Apps Script sirve esta pagina dentro de un
+  marco de googleusercontent.com que NO autoriza la camara; comprobado con
+  allowsFeature('camera'), que devuelve false. No es un permiso que nadie
+  pueda conceder. Queda escrito para que no se reintente sin saberlo.
+-->
+<style>
+  /* V20: ESIME sin tutorias */
+  body.esime #tutorias, body.esime #nuevatut { display: none !important; }
+  :root{
+    --presente:#1e6b3a; --retardo:#9a5b00; --justificada:#2c4a6e;
+    --falta:#a1281f; --noaplica:#6b5f55; --linea:#e6dccb;
+    --tinte:#7b2d26; --fondo:#f7f3ea;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       font-size:16px;color:#111;background:#fff;padding-bottom:88px;}
+  header{position:sticky;top:0;z-index:9;background:var(--fondo);
+         border-bottom:3px solid var(--tinte);padding:10px 12px 8px;}
+  .titulo{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
+  h1{font-size:1.05rem;margin:0;flex:1 1 auto;}
+  .marca{padding:2px 10px;border-radius:11px;background:var(--tinte);
+         color:#fff;font-size:.72rem;font-weight:600;}
+  .campos{display:flex;gap:6px;flex-wrap:wrap;}
+  .campos label{flex:1 1 auto;font-size:.72rem;color:#666;}
+  select,input[type=date],input[type=text],textarea{width:100%;padding:7px 8px;
+    border:1px solid #c8ccd2;border-radius:7px;font-size:.95rem;
+    font-family:inherit;background:#fff;}
+  .barra{margin-top:8px;display:flex;gap:5px;flex-wrap:wrap;align-items:center;}
+  .pildora{padding:2px 9px;border-radius:11px;color:#fff;font-size:.76rem;}
+  .acciones{margin-left:auto;display:flex;gap:6px;}
+  .mini{padding:3px 10px;border-radius:8px;border:1px solid #c8ccd2;
+        background:#fff;font-size:.74rem;color:#444;}
+  .mini.peligro{border-color:#f0b3b8;color:var(--falta);}
+  /* Dos lineas: el nombre completo arriba, los botones debajo. Sube la
+     altura de fila de ~52 a ~64px, y con 31 estudiantes se desplaza igual. */
+  .fila{padding:6px 12px 8px;border-bottom:1px solid #eef0f3;}
+  .fila:nth-child(even){background:#fafbfc;}
+  .quien{min-width:0;}
+  /* Sin nowrap ni ellipsis: el nombre largo baja de linea en vez de
+     cortarse. Reconocer a quien falta es el trabajo de esta pantalla. */
+  .nom{font-size:.92rem;font-weight:600;line-height:1.25;}
+  .mat{font-size:.68rem;color:#8a9099;}
+  .botones{display:flex;gap:4px;justify-content:flex-end;margin-top:4px;}
+  .b{width:46px;height:40px;border:1px solid #c8ccd2;background:#fff;
+     border-radius:8px;font-weight:700;font-size:1rem;color:#6b7280;
+     line-height:1;}
+  .b.on{color:#fff;border-color:transparent;}
+  /* Bloqueado: se ve lo capturado, no se puede alterar de un roce. */
+  .b:disabled{opacity:.55;}
+  .fila.trabada .b{pointer-events:none;}
+  /* --- portada --- */
+  .portada{padding:14px 12px 22px;}
+  .grupos{display:flex;flex-direction:column;gap:9px;margin-top:10px;}
+  .gcard{display:flex;align-items:center;gap:10px;padding:14px 14px;
+         border:1px solid var(--linea);border-radius:11px;background:#fff;
+         text-align:left;font-size:1.02rem;font-weight:600;color:#111;
+         width:100%;}
+  .gcard .cuantos{margin-left:auto;font-size:.78rem;font-weight:400;
+                  color:#8a9099;}
+  .gcard.tut{border-left:4px solid #7048b6;}
+  .candado{display:flex;align-items:center;gap:9px;margin:8px 12px;
+           padding:9px 12px;border-radius:9px;background:#fff6ee;
+           border-left:3px solid #fd7e14;font-size:.84rem;}
+  .candado button{margin-left:auto;padding:9px 16px;border-radius:9px;
+                  border:0;background:var(--tinte);color:#fff;
+                  font-weight:600;font-size:.9rem;}
+  .nota{padding:0 12px 8px;}
+  .nota textarea{min-height:38px;resize:vertical;}
+  footer{position:fixed;left:0;right:0;bottom:0;background:#fff;
+         border-top:1px solid var(--linea);padding:9px 12px;
+         padding-bottom:calc(9px + env(safe-area-inset-bottom));}
+  button.principal{width:100%;padding:13px;border:0;border-radius:9px;
+                   color:#fff;font-size:1rem;font-weight:600;
+                   background:var(--tinte);}
+  button.principal:disabled{background:#aab1ba;}
+  .aviso{margin:8px 12px;padding:8px 11px;border-left:3px solid var(--tinte);
+         background:var(--fondo);font-size:.83rem;border-radius:0 6px 6px 0;}
+  .aviso.mal{border-left-color:var(--falta);background:#fdf3f4;}
+  .aviso.bien{border-left-color:var(--presente);background:#f2f9f5;}
+  .vacio{padding:22px 14px;color:#555;font-size:.9rem;line-height:1.5;}
+  .vacio code{background:#f1f3f5;padding:1px 4px;border-radius:4px;}
+  /* armado de tutorias */
+  .panel{padding:10px 12px;}
+  .panel h2{font-size:.95rem;margin:14px 0 6px;}
+  .cand{display:flex;align-items:center;gap:9px;padding:6px 2px;
+        border-bottom:1px solid #eef0f3;}
+  .cand:nth-child(even){background:#fafbfc;}
+  .cand input[type=checkbox]{width:22px;height:22px;flex:0 0 auto;}
+  .cand .g{flex:0 0 auto;font-size:.68rem;color:#fff;background:#8a9099;
+           padding:1px 7px;border-radius:9px;}
+  .manual{display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end;
+          margin-top:6px;}
+  .manual label{flex:1 1 110px;font-size:.72rem;color:#666;}
+  .manual button{flex:0 0 auto;padding:8px 14px;border-radius:8px;
+                 border:1px solid #c8ccd2;background:#fff;}
+  /* convocados a asesoria */
+  .conv{display:inline-block;margin-left:6px;padding:0 7px;border-radius:9px;
+        font-size:.66rem;font-weight:700;color:#fff;background:#0f9b8e;
+        vertical-align:1px;}
+  .conv.llamado{background:#b45309;}
+  .conv.obligatoria{background:#a1281f;}
+  .reex{margin:4px 0 2px;font-size:.8rem;color:#555;}
+  .reex .pt{display:inline-block;border:1px solid #bbb;border-radius:12px;padding:3px 9px;margin:2px 4px 2px 0;background:#f2f2f2;color:#555;}
+  .reex .pt.listo{background:#e6f4ea;border-color:#1e6b3a;color:#1e6b3a;font-weight:600;}
+  .reex .pt.otra{background:#fff3cd;border-color:#9a5b00;color:#7a4b00;font-weight:600;}
+  .fila.convocada{border-left:4px solid #0f9b8e;}
+  .fila.llamada{border-left:4px solid #b45309;}
+  .fila.obligada{border-left:4px solid #a1281f;}
+  /* informes */
+  .inf{padding:10px 12px 24px;}
+  .inf h2{font-size:.92rem;margin:16px 0 6px;color:#333;}
+  .inf .ctl{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
+  .inf .ctl button{padding:5px 11px;border-radius:14px;border:1px solid #c8ccd2;
+                   background:#fff;font-size:.78rem;color:#444;}
+  .inf .ctl button.on{background:var(--tinte);border-color:var(--tinte);color:#fff;}
+  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;}
+  .tile{border:1px solid var(--linea);border-radius:10px;padding:8px 9px;background:#fff;}
+  .tile .v{font-size:1.35rem;font-weight:700;line-height:1.1;}
+  .tile .l{font-size:.68rem;color:#6b7280;margin-top:2px;}
+  .tile.mal .v{color:var(--falta);}
+  .rk{display:flex;align-items:center;gap:8px;padding:7px 2px;border-bottom:1px solid #eef0f3;
+      width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left;
+      font-family:inherit;color:#111;}
+  .rk .who{flex:0 0 42%;font-size:.82rem;font-weight:600;line-height:1.2;min-width:0;}
+  .rk .trk{flex:1 1 auto;height:9px;border-radius:5px;background:#eef0f3;position:relative;}
+  .rk .trk i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:var(--presente);}
+  .rk .trk i.mal{background:var(--falta);}
+  .rk .trk b{position:absolute;top:-3px;bottom:-3px;width:2px;background:#9aa1ab;}
+  .rk .pc{flex:0 0 40px;text-align:right;font-size:.82rem;font-variant-numeric:tabular-nums;}
+  .alerta{display:inline-block;margin-left:4px;padding:0 6px;border-radius:8px;font-size:.62rem;
+          font-weight:700;color:#fff;background:var(--falta);vertical-align:1px;}
+  .ley{display:flex;gap:10px;flex-wrap:wrap;font-size:.7rem;color:#555;margin-top:4px;}
+  .ley span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;
+                    margin-right:4px;vertical-align:-1px;background:var(--c);}
+  .chica{font-size:.74rem;color:#6b7280;line-height:1.4;}
+  table.ase{width:100%;border-collapse:collapse;font-size:.8rem;}
+  /* diario de clase (V13) */
+  .dia{padding:6px 12px 24px;}
+  .dia h2{font-size:.85rem;margin:14px 0 4px;color:#555;text-transform:uppercase;letter-spacing:.03em;}
+  .dfila{padding:7px 2px 8px;border-bottom:1px solid #eef0f3;}
+  .dfila.hecho{opacity:.6;}
+  .dfila .dn{font-size:.9rem;font-weight:600;line-height:1.25;}
+  .dfila .dc{font-size:.68rem;color:#8a9099;}
+  .chip{display:inline-block;margin-left:5px;padding:0 7px;border-radius:9px;font-size:.64rem;
+        font-weight:700;color:#fff;background:#8a9099;vertical-align:1px;}
+  .chip.sigue{background:#0d6efd;} .chip.curso{background:#fd7e14;} .chip.ex{background:#a1281f;}
+  .dbots{display:flex;gap:4px;justify-content:flex-end;margin-top:4px;}
+  .db{min-width:46px;height:38px;border:1px solid #c8ccd2;background:#fff;border-radius:8px;
+      font-weight:700;font-size:.95rem;color:#6b7280;}
+  .db.on{color:#fff;border-color:transparent;}
+  .sinav{display:flex;gap:8px;align-items:center;margin:14px 0 6px;font-size:.9rem;}
+  .sinav input{width:22px;height:22px;}
+  /* registro de sesion AIO (V15) */
+  .afila{padding:7px 2px 8px;border-bottom:1px solid #eef0f3;}
+  .afila .an2{font-size:.9rem;font-weight:600;}
+  .afila select{width:100%;margin:4px 0;font-size:.85rem;}
+  .nbots{display:flex;gap:4px;}
+  .nb{flex:1 1 0;height:36px;border:1px solid #c8ccd2;background:#fff;border-radius:8px;font-weight:700;color:#6b7280;}
+  .nb.on{color:#fff;background:#2b5fb0;border-color:transparent;}
+  /* anotaciones (V14) */
+  .an{height:40px;min-width:46px;border:1px dashed #c8ccd2;background:#fff;border-radius:8px;
+      font-size:.95rem;color:#6b7280;margin-right:auto;}
+  .an b{font-size:.72rem;margin-left:2px;color:#7048b6;}
+  .an:disabled{opacity:.55;}
+  .anedit{margin:0 12px 10px;padding:9px 10px;border:1px solid #d9cdf0;border-radius:9px;background:#faf8fe;}
+  .anedit .chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;}
+  .anedit .chips button{padding:5px 10px;border-radius:14px;border:1px solid #c8ccd2;background:#fff;font-size:.8rem;}
+  .anedit .chips button.on{background:#7048b6;border-color:#7048b6;color:#fff;}
+  .anedit .fila2{display:flex;gap:6px;margin-top:6px;}
+  .anedit .fila2 button{flex:1;padding:9px;border-radius:8px;border:0;font-weight:600;}
+  .anedit .ok{background:#7048b6;color:#fff;} .anedit .no{background:#eef0f3;color:#333;}
+  .anedit ul{margin:6px 0 0;padding-left:0;list-style:none;font-size:.8rem;}
+  .anedit li{display:flex;gap:6px;align-items:baseline;padding:3px 0;border-top:1px solid #ece6f7;}
+  .anedit li span{flex:1;} .anedit li button{border:0;background:none;color:#dc3545;font-size:1rem;}
+  table.ase td{padding:5px 3px;border-bottom:1px solid #eef0f3;}
+
+  /* ---- V19: diseno mas ergonomico y portada ---------------------------- */
+  body{background:#f6f7fb;}
+  header{padding:8px 12px 6px;border-bottom-width:2px;box-shadow:0 2px 8px rgba(15,23,42,.06);}
+  .titulo{margin-bottom:6px;gap:6px;}
+  h1{font-size:1.12rem;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .marca:empty{display:none;}
+  .atras{flex:0 0 auto;width:36px;height:36px;border-radius:50%;border:0;background:#fff;
+         font-size:1.6rem;line-height:1;color:var(--tinte);box-shadow:0 1px 3px rgba(0,0,0,.12);padding:0 0 3px;}
+  .campos{flex-wrap:nowrap;gap:6px;}
+  .campos .lgrupo{display:none;}
+  .campos label{flex:1 1 0;min-width:0;font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;}
+  select,input[type=date]{padding:6px 7px;}
+  .barra{display:block;margin-top:6px;}
+  .pils{display:flex;gap:5px;flex-wrap:wrap;}
+  .pils:empty{display:none;}
+  .acciones{margin:6px -12px 0;padding:0 12px 2px;display:flex;gap:6px;flex-wrap:nowrap;
+            overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+  .acciones::-webkit-scrollbar{display:none;}
+  .mini{flex:0 0 auto;white-space:nowrap;padding:7px 12px;border-radius:18px;font-size:.8rem;
+        background:#fff;border-color:#d5dae1;color:#333;}
+  .candado{margin:8px 12px;}
+  .fila{background:#fff;}
+  .fila:nth-child(even){background:#fbfcfe;}
+  /* portada */
+  .portada{padding:0 0 28px;}
+  .hero{background:linear-gradient(135deg,#0d6efd 0%,#0f9b8e 100%);color:#fff;
+        padding:28px 18px 46px;border-radius:0 0 26px 26px;}
+  .hero .app{font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;opacity:.85;font-weight:700;}
+  .hero .saludo{font-size:1.55rem;font-weight:700;margin-top:10px;line-height:1.2;}
+  .hero .hoy{font-size:.95rem;opacity:.92;margin-top:3px;}
+  .zona{margin:-28px 14px 0;}
+  .zona h2{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:#6b7280;margin:18px 4px 8px;}
+  .zona h2:first-child{margin-top:0;color:#fff;opacity:.9;}
+  .grupos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0;}
+  .gcard{flex-direction:column;align-items:flex-start;gap:2px;padding:16px 14px 14px;border:0;
+         border-radius:16px;box-shadow:0 4px 14px rgba(15,23,42,.08);position:relative;overflow:hidden;
+         font-size:1.7rem;font-weight:800;letter-spacing:-.02em;min-height:96px;}
+  .gcard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#0d6efd;}
+  .gcard.tut::before{background:#7048b6;}
+  .gcard.tut{border-left:0;font-size:1.15rem;}
+  .gcard .cuantos{margin:auto 0 0;font-size:.74rem;font-weight:500;color:#6b7280;letter-spacing:0;}
+  .gcard:active{transform:scale(.98);}
+  .gcard.nueva{border:2px dashed #c9b8ea;box-shadow:none;background:transparent;color:#7048b6;
+               font-size:1rem;font-weight:700;justify-content:center;align-items:center;}
+  .gcard.nueva::before{display:none;}
+  .pie{text-align:center;font-size:.72rem;color:#9aa1ab;margin-top:26px;}
+
+  /* ---- V21: colores del tema Biblioteca de sIAef ----------------------- */
+  body{background:#f7f3ea;color:#2b2420;font-family:"Noto Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
+  h1,h2,.hero .saludo,.gcard{font-family:"Noto Serif","EB Garamond",Georgia,serif;}
+  header{box-shadow:0 2px 8px rgba(62,29,34,.08);}
+  select,input[type=date],input[type=text],textarea{border-color:#d9cdbb;background:#fffdf8;color:#2b2420;}
+  .campos label,.manual label{color:#6b5f55;}
+  .mini,.inf .ctl button,.anedit .chips button,.manual button{background:#fffdf8;border-color:#e0d4c2;color:#3d322b;}
+  .mini.peligro{border-color:#e3b9b3;}
+  .fila,.tile,.gcard,footer{background:#fffdf8;}
+  .fila:nth-child(even),.cand:nth-child(even){background:#fbf7ef;}
+  .fila,.cand,.dfila,.afila,.rk,table.ase td{border-bottom-color:#efe7da;}
+  .b,.db,.nb,.an{background:#fffdf8;border-color:#d9cdbb;color:#6b5f55;}
+  .nom,.dfila .dn,.afila .an2,.rk{color:#2b2420;}
+  .mat,.dfila .dc,.gcard .cuantos,.chica,.tile .l{color:#8a7d72;}
+  .atras{background:#fffdf8;}
+  .candado{background:#fbf1e4;border-left-color:#9a5b00;}
+  button.principal:disabled{background:#b9ada3;}
+  .aviso.mal{background:#fbefed;} .aviso.bien{background:#eef6ef;}
+  .vacio code{background:#efe7da;}
+  .hero{background:linear-gradient(135deg,#3e1d22 0%,#7b2d26 100%);}
+  .zona h2{color:#8a7d72;}
+  .gcard::before{background:#7b2d26;}
+  .gcard.tut::before{background:#6d3b5e;}
+  .gcard.nueva{border-color:#d8c3cf;color:#6d3b5e;background:transparent;}
+  .rk .trk{background:#efe7da;}
+  .rk .trk b{background:#b0a397;}
+  .chip{background:#8a7d72;} .chip.sigue{background:#2c4a6e;} .chip.curso{background:#9a5b00;} .chip.ex{background:#a1281f;}
+  .cand .g{background:#8a7d72;}
+  .conv{background:#2c4a6e;} .conv.llamado{background:#9a5b00;}
+  .fila.convocada{border-left-color:#2c4a6e;}
+  .fila.llamada{border-left-color:#9a5b00;}
+  .nb.on{background:#7b2d26;}
+  .an b{color:#6d3b5e;}
+  .anedit{border-color:#e3d3dc;background:#fbf6f8;}
+  .anedit .chips button.on,.anedit .ok{background:#6d3b5e;border-color:#6d3b5e;color:#fff;}
+  .anedit .no{background:#efe7da;color:#3d322b;}
+  .anedit li{border-top-color:#efe7da;} .anedit li button{color:#a1281f;}
+  .pie{color:#a89a8e;}
+  /* ---- V22: en el aula ---- */
+  .dado{margin:10px 0;padding:16px 12px;border:2px solid #7b2d26;border-radius:14px;background:#fffdf8;text-align:center;}
+  .dado .quien{font-family:"Noto Serif",Georgia,serif;font-size:1.45rem;font-weight:700;margin:4px 0;}
+  .dado button,.aulabtn{padding:9px 14px;border-radius:9px;border:0;font-weight:600;margin:4px 3px;}
+  .aulabtn{background:#7b2d26;color:#fff;} .aulabtn.sec{background:#efe7da;color:#3d322b;}
+  .eqs{display:grid;grid-template-columns:1fr;gap:8px;margin-top:8px;}
+  .eq{border:1px solid #e6dccb;border-radius:10px;padding:8px 10px;background:#fffdf8;}
+  .eq.c{border-left:5px solid #9a5b00;}
+  .eq b{font-family:"Noto Serif",Georgia,serif;}
+  .eq .par{font-size:.86rem;margin-top:3px;}
+  .principio{margin:12px 0;padding:9px 11px;border-left:4px solid #7b2d26;background:#f7f3ea;font-size:.8rem;line-height:1.4;border-radius:0 8px 8px 0;}
+  .principio ul{margin:4px 0 0;padding-left:16px;}
+  /* ---- V24: identidad (portada y colores ESIME) ---- */
+  .hero{position:relative;overflow:hidden;padding:22px 18px 48px;}
+  /* V26: en el celular, Google pone encima de la pagina el aviso «Un usuario de
+     Google Apps Script creó esta aplicación» (no se puede quitar en cuentas
+     personales). Se deja espacio para que no tape los logos. */
+  body.con-aviso-google .hero{padding-top:96px;}
+  .hero .marcas{display:flex;gap:10px;align-items:center;margin-bottom:14px;position:relative;z-index:1;}
+  .hero .app{text-transform:none;letter-spacing:.03em;font-size:.86rem;}
+  .hero .logo{display:inline-flex;align-items:center;justify-content:center;width:66px;height:66px;border-radius:18px;
+              background:#fff;box-shadow:0 4px 14px rgba(0,0,0,.22);padding:6px;}
+  .hero .logo.ancho{width:auto;height:78px;padding:6px 12px;}
+  .hero .logo img{height:100%;width:auto;display:block;}
+  .hero .app,.hero .saludo,.hero .hoy{position:relative;z-index:1;}
+  .hero .engrane{position:absolute;right:-46px;top:-40px;width:210px;height:210px;opacity:.13;z-index:0;
+    background:radial-gradient(circle at 50% 50%,transparent 0 30%,#fff 30% 34%,transparent 34% 52%,#fff 52% 60%,transparent 60%),
+               repeating-conic-gradient(#fff 0 8deg,transparent 8deg 22.5deg);
+    -webkit-mask:radial-gradient(circle,#000 0 68%,transparent 69%);mask:radial-gradient(circle,#000 0 68%,transparent 69%);}
+  body.esime{background:#eef1ef;color:#1f2623;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
+  body.esime h1,body.esime h2,body.esime .hero .saludo,body.esime .gcard,body.esime .dado .quien,body.esime .eq b{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:-.01em;}
+  body.esime .hero{background:linear-gradient(135deg,#1e2326 0%,#3a4246 52%,#00843f 135%);}
+  body.esime .gcard::before{background:#00843f;}
+  body.esime .fila,body.esime .tile,body.esime .gcard,body.esime footer,body.esime .eq,body.esime .dado{background:#fff;}
+  body.esime .fila:nth-child(even),body.esime .cand:nth-child(even){background:#f6f8f7;}
+  body.esime .fila,body.esime .cand,body.esime .dfila,body.esime .afila,body.esime .rk,body.esime table.ase td{border-bottom-color:#e3e8e5;}
+  body.esime select,body.esime input[type=date],body.esime input[type=text],body.esime textarea{border-color:#c9d2cd;background:#fff;color:#1f2623;}
+  body.esime .mini,body.esime .inf .ctl button,body.esime .anedit .chips button,body.esime .manual button{background:#fff;border-color:#cfd7d2;color:#2b3330;}
+  body.esime .b,body.esime .db,body.esime .nb,body.esime .an{background:#fff;border-color:#c9d2cd;color:#5d6863;}
+  body.esime .nom,body.esime .dfila .dn,body.esime .afila .an2,body.esime .rk{color:#1f2623;}
+  body.esime .mat,body.esime .dfila .dc,body.esime .gcard .cuantos,body.esime .chica,body.esime .tile .l,body.esime .zona h2{color:#6b7570;}
+  body.esime .atras{background:#fff;}
+  body.esime .nb.on,body.esime .aulabtn{background:#00843f;}
+  body.esime .aulabtn.sec{background:#e3e8e5;color:#2b3330;}
+  body.esime .dado{border-color:#00843f;}
+  body.esime .principio{border-left-color:#00843f;background:#eef4f0;}
+  body.esime .eq.c{border-left-color:#9a5b00;}
+  body.esime .pie{color:#8a948f;}
+
+  /* ---- V30: proporciones (sin inflado de texto de Firefox) ---- */
+  html{-webkit-text-size-adjust:100%;-moz-text-size-adjust:none;text-size-adjust:100%;}
+  body{font-size:15px;line-height:1.35;}
+  h1{font-size:1.08rem;}
+  .titulo{min-height:38px;}
+  .campos label{font-size:.64rem;}
+  select,input[type=date],input[type=text],textarea{font-size:.92rem;padding:6px 8px;min-height:36px;}
+  .pildora{font-size:.72rem;padding:2px 8px;}
+  .acciones{-webkit-mask-image:linear-gradient(90deg,#000 0,#000 86%,transparent 100%);mask-image:linear-gradient(90deg,#000 0,#000 86%,transparent 100%);padding-right:28px;}
+  .mini{font-size:.78rem;padding:6px 11px;border-radius:16px;line-height:1.2;}
+  .aviso{margin:6px 12px;padding:6px 10px;font-size:.8rem;line-height:1.35;}
+  .candado{margin:6px 12px;padding:7px 10px;font-size:.8rem;}
+  .candado button{padding:8px 14px;font-size:.86rem;}
+  .chica{font-size:.76rem;}
+  .nom{font-size:.94rem;}
+  .dia h2,.inf h2,.panel h2{font-size:.8rem;}
+  .tile .v{font-size:1.25rem;}
+  .aulabtn{font-size:.92rem;}
+  .sinav{font-size:.86rem;margin:10px 0 6px;}
+</style>
+</head>
+<body>
+
+<header id="cabeza">
+  <div class="titulo">
+    <button class="atras" id="volver" aria-label="Volver a los grupos">&#8249;</button>
+    <h1 id="h1">Pase de lista</h1><span class="marca" id="marca">Clase</span>
+  </div>
+  <div class="campos" id="campos">
+    <label class="lgrupo">Grupo<select id="grupo"></select></label>
+    <label>Fecha<input type="date" id="fecha"></label>
+    <label>Tipo<select id="tipo"></select></label>
+  </div>
+  <div class="barra" id="barra">
+    <div class="pils"><span id="pildoras" style="display:contents"></span></div>
+    <div class="acciones">
+      <button class="mini" id="informe">&#128202; Informe</button>
+      <button class="mini" id="diario" style="display:none">&#128214; Qué se vio</button>
+      <button class="mini" id="aio" style="display:none">&#129517; Registro AIO</button>
+      <button class="mini" id="revisar" style="display:none">&#9989; Revisar tareas</button>
+      <button class="mini" id="aula" style="display:none">&#127922; En el aula</button>
+      <button class="mini" id="nota" style="display:none">&#128221; Nota</button>
+      <button class="mini" id="foto" style="display:none">&#128247; Pizarrón</button>
+      <button class="mini" id="tutorias">&#128101; Tutorías</button>
+      <button class="mini" id="todos">&#8634; Reiniciar</button>
+      <button class="mini peligro" id="borrar" style="display:none">&#128465; Borrar sesión</button>
+    </div>
+  </div>
+</header>
+
+<div id="portada" class="portada"></div>
+<div id="candado" style="display:none"></div>
+<div id="avisos"></div>
+<div id="lista"></div>
+<div id="panel" style="display:none"></div>
+<div id="informe-vista" class="inf" style="display:none"></div>
+<div id="diario-vista" class="dia" style="display:none"></div>
+<div id="aio-vista" class="dia" style="display:none"></div>
+<div id="rev-vista" class="dia" style="display:none"></div>
+<div id="aula-vista" class="dia" style="display:none"></div>
+<div id="nota-vista" class="dia" style="display:none"></div>
+<div id="foto-vista" class="dia" style="display:none"></div>
+
+<footer>
+  <button class="principal" id="guardar" disabled>Cargando…</button>
+</footer>
+
+<script>
+var ESTADOS = [
+  {k:'Presente',    L:'P', c:'var(--presente)'},
+  {k:'Retardo',     L:'R', c:'var(--retardo)'},
+  {k:'Justificada', L:'J', c:'var(--justificada)'},
+  {k:'Falta',       L:'F', c:'var(--falta)'},
+  {k:'No aplica',   L:'-', c:'var(--noaplica)'}
+];
+
+/* El color, el estado base y los tipos admisibles dependen del tipo de
+   sesion. La tutoria solo existe en grupos de tutoria, y al reves. */
+var TIPOS = {
+  'Clase':              {tinte:'#7b2d26', fondo:'#f7f3ea', base:'Falta',   // V24: en la ESIME, verde (arrancar)
+                         completa:true,  corto:'Clase'},
+  'Asesoria Academica': {tinte:'#2c4a6e', fondo:'#eef2f6', base:'No aplica',
+                         completa:false, corto:'Asesoria'},
+  'Tutoria':            {tinte:'#6d3b5e', fondo:'#f6eff3', base:'Falta',
+                         completa:true,  corto:'Tutoria'}
+};
+var TIPOS_CLASE   = ['Clase', 'Asesoria Academica'];
+var TIPOS_TUTORIA = ['Tutoria'];
+
+var padron = [], marcas = {}, previa = false;
+/* anotaciones del dia (V14): por matricula; abierta = matricula con el editor abierto */
+var anot = { por: {}, etiquetas: [], contenidos: [], abierta: null, b: { e: '', c: '', t: '' }, msg: '' };
+/* convocados a asesoria de la sesion abierta: matricula -> {o, h, l} */
+var conv = {}, convMsg = '', reex = {}, resu = {};
+
+/* PURAS-INICIO: sin DOM ni google.script.run; se prueban con node. */
+
+/**
+ * Orden de la lista en asesoria: obligatorias (V12), llamados, convocados,
+ * y luego el resto.
+ * Dentro de cada grupo se respeta el orden del padron.
+ */
+function ordenarPadron(pad, cv){
+  var rango = function (a) {
+    var c = cv && cv[a.m];
+    return !c ? 3 : (c.o === 'obligatoria' ? 0 : c.o === 'llamado' ? 1 : 2);
+  };
+  return pad.map(function (a, i) { return { a: a, i: i, r: rango(a) }; })
+    .sort(function (x, y) { return x.r - y.r || x.i - y.i; })
+    .map(function (z) { return z.a; });
+}
+
+/**
+ * Cuantos convocados de ESTE grupo hay y cuantos ya llegaron (Presente o
+ * Retardo). Un convocado que no esta en el padron del grupo no cuenta: es de
+ * otro grupo.
+ */
+function resumenConvocados(pad, cv, mk){
+  var n = 0, llegaron = 0;
+  pad.forEach(function (a) {
+    if (!cv || !cv[a.m]) return;
+    n++;
+    var e = mk && mk[a.m] ? mk[a.m].e : '';
+    if (e === 'Presente' || e === 'Retardo') llegaron++;
+  });
+  return { n: n, llegaron: llegaron };
+}
+
+var COLOR_ESTADO = { 'Presente':'#1e6b3a', 'Retardo':'#9a5b00',
+                     'Justificada':'#2c4a6e', 'Falta':'#a1281f' };   // V21: tema Biblioteca
+
+/** Fecha de inicio del periodo: '' para todo, hoy - 28 dias para 4 semanas. */
+function desdeDe(periodo, hoy){
+  if (periodo !== '4s') return '';
+  var d = new Date(hoy + 'T12:00:00');
+  d.setDate(d.getDate() - 28);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Nombre o, en modo discreto, numero de lista e iniciales. */
+function etiquetaAlumno(a, discreto){
+  if (!discreto) return a.n;
+  var ini = String(a.n || '').split(/\s+/).filter(function (w){ return w; })
+    .map(function (w){ return w.charAt(0) + '.'; }).join(' ');
+  return (a.k < 10 ? '0' : '') + a.k + ' \u00b7 ' + ini;
+}
+
+/** dd/mm */
+function ddmm(f){ return f ? f.slice(8, 10) + '/' + f.slice(5, 7) : ''; }
+
+/**
+ * Linea del porcentaje en el aula por clase, con la linea del umbral.
+ * Las clases sin ninguna marca contable no se dibujan (no son 0%).
+ */
+function lineaSVG(ses, umbral){
+  var W = 340, H = 150, L = 28, R = 8, T = 10, B = 22;
+  var pts = ses.map(function (s, i){ return { i: i, s: s }; })
+               .filter(function (z){ return z.s.pct !== null; });
+  if (!pts.length) return '';
+  var n = Math.max(ses.length - 1, 1);
+  var x = function (i){ return L + (W - L - R) * (ses.length === 1 ? 0.5 : i / n); };
+  var y = function (v){ return T + (H - T - B) * (1 - v / 100); };
+  var out = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" ' +
+    'aria-label="Porcentaje en el aula por clase">';
+  [0, 50, 100].forEach(function (v){
+    out += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) +
+           '" stroke="#eef0f3"/><text x="' + (L - 5) + '" y="' + (y(v) + 3.5) +
+           '" font-size="9" text-anchor="end" fill="#8a9099">' + v + '</text>';
+  });
+  out += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(umbral) + '" y2="' + y(umbral) +
+         '" stroke="#a1281f" stroke-dasharray="4 3" stroke-width="1"/>';
+  out += '<polyline fill="none" stroke="var(--tinte)" stroke-width="2" points="' +
+    pts.map(function (z){ return x(z.i).toFixed(1) + ',' + y(z.s.pct).toFixed(1); }).join(' ') + '"/>';
+  pts.forEach(function (z){
+    out += '<circle cx="' + x(z.i).toFixed(1) + '" cy="' + y(z.s.pct).toFixed(1) + '" r="3" fill="' +
+      (z.s.pct < umbral ? '#a1281f' : 'var(--tinte)') + '"><title>' + ddmm(z.s.f) + ': ' +
+      z.s.pct + '% (' + z.s.p + ' de ' + z.s.t + ')</title></circle>';
+  });
+  out += '<text x="' + L + '" y="' + (H - 6) + '" font-size="9" fill="#8a9099">' + ddmm(ses[0].f) + '</text>';
+  if (ses.length > 1)
+    out += '<text x="' + (W - R) + '" y="' + (H - 6) + '" font-size="9" text-anchor="end" fill="#8a9099">' +
+      ddmm(ses[ses.length - 1].f) + '</text>';
+  return out + '</svg>';
+}
+
+/** Tira de puntos: una clase por punto, en filas de 16. */
+function tiraSVG(tira, ses){
+  if (!tira.length) return '';
+  var por = 16, d = 19, r = 7;
+  var filas = Math.ceil(tira.length / por);
+  var out = '<svg viewBox="0 0 ' + (por * d + 4) + ' ' + (filas * d + 4) +
+    '" width="100%" role="img" aria-label="Asistencia clase por clase">';
+  tira.forEach(function (e, i){
+    var cx = 2 + d / 2 + (i % por) * d, cy = 2 + d / 2 + Math.floor(i / por) * d;
+    var c = COLOR_ESTADO[e];
+    out += c ? '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + c + '">'
+             : '<circle cx="' + cx + '" cy="' + cy + '" r="' + (r - 1) +
+               '" fill="none" stroke="#c8ccd2" stroke-width="1.5">';
+    out += '<title>' + ddmm(ses[i] ? ses[i].f : '') + ': ' + (e || 'sin marca') + '</title></circle>';
+  });
+  return out + '</svg>';
+}
+
+/* PURAS-FIN */
+/* trabado: las filas se ven pero no responden. Se abre con "Pasar lista".
+   Antes la sesion se abria sola en un grupo y un roce marcaba a alguien; con
+   31 filas y sin aviso, ese error no se nota hasta el informe. */
+var trabado = true, enPortada = true, panelDesdePortada = false;
+var grupos = [], candidatos = [], enPanel = false, manuales = [];
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s)
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function cfg(){ return TIPOS[$('tipo').value] || TIPOS['Clase']; }
+function colorDe(k){
+  var e = ESTADOS.filter(function (z){ return z.k === k; })[0];
+  return e ? e.c : '';
+}
+function letraDe(k){
+  var e = ESTADOS.filter(function (z){ return z.k === k; })[0];
+  return e ? e.L : '?';
+}
+function pideNota(k){ return k === 'Justificada' || k === 'Falta'; }
+/**
+ * Si la fila muestra el campo de motivo. Cuando el estado base del tipo es
+ * Falta (clase), una falta solo muestra el motivo si el docente la toco o ya
+ * trae texto: si no, las 31 filas abririan un campo de entrada.
+ */
+function muestraNota(st, c){
+  if (!st || !pideNota(st.e)) return false;
+  if (st.e === 'Falta' && c && c.base === 'Falta') return !!(st.toc || st.t);
+  return true;
+}
+function esTutoria(g){
+  var x = grupos.filter(function (z){ return z.g === g; })[0];
+  return !!(x && x.tut);
+}
+
+/* --- Respaldo local --------------------------------------------------- */
+function claveLocal(){
+  return 'siaef|' + $('grupo').value + '|' + $('fecha').value + '|' +
+         $('tipo').value;
+}
+function respaldar(){
+  try { localStorage.setItem(claveLocal(), JSON.stringify(marcas)); } catch(e){}
+}
+function recuperar(){
+  try { var v = localStorage.getItem(claveLocal());
+        return v ? JSON.parse(v) : null; } catch(e){ return null; }
+}
+function olvidar(){ try { localStorage.removeItem(claveLocal()); } catch(e){} }
+
+/* --- Arranque --------------------------------------------------------- */
+function arrancar(){
+  google.script.run.withSuccessHandler(function (ini) {
+    if (ini.institucion === 'esime') {          // V20
+      document.body.classList.add('esime');
+      TIPOS_CLASE = ['Clase'];
+      TIPOS['Clase'].tinte = '#00843f'; TIPOS['Clase'].fondo = '#eef4f0';   // V24: colores del logo ESIME
+    }
+    if (ini.vacio) { sinPadron(); return; }
+    grupos = ini.grupos;
+    llenarGrupos();
+    $('fecha').value = ini.hoy;
+    $('grupo').addEventListener('change', cambioGrupo);
+    ['fecha','tipo'].forEach(function (id) {
+      $(id).addEventListener('change', cargar);
+    });
+    $('guardar').addEventListener('click', alGuardar);
+    $('borrar').addEventListener('click', borrarSesion);
+    $('todos').addEventListener('click', reiniciar);
+    $('tutorias').addEventListener('click', abrirPanel);
+    $('volver').addEventListener('click', irPortada);
+    $('informe').addEventListener('click', abrirInforme);
+    $('diario').addEventListener('click', function (){
+      if (dia.abierto) cerrarDiario(); else abrirDiario('');
+    });
+    $('aio').addEventListener('click', function (){
+      if (aio.abierto) cerrarAio(); else abrirAio();
+    });
+    $('revisar').addEventListener('click', function (){
+      if (rev.abierto) cerrarRev(); else abrirRev();
+    });
+    $('aula').addEventListener('click', function (){             // V22
+      if (aula.abierto) cerrarAula(); else abrirAula();
+    });
+    $('nota').addEventListener('click', function (){             // V23
+      if (nota.abierto) cerrarNota(); else abrirNota();
+    });
+    $('foto').addEventListener('click', function (){             // V29
+      if (foto.abierto) cerrarFoto(); else abrirFoto();
+    });
+    irPortada();
+  }).withFailureHandler(falla).api_inicio();
+}
+
+/** El desplegable separa grupos de clase y tutorias: no son lo mismo. */
+function llenarGrupos(){
+  var sel = $('grupo').value;
+  var clase = grupos.filter(function (g){ return !g.tut; });
+  var tut   = grupos.filter(function (g){ return g.tut; });
+  var html = '';
+  if (clase.length) html += '<optgroup label="Grupos">' +
+    clase.map(function (g){ return '<option value="' + esc(g.g) + '">' +
+      esc(g.g) + '</option>'; }).join('') + '</optgroup>';
+  if (tut.length) html += '<optgroup label="Tutorias">' +
+    tut.map(function (g){ return '<option value="' + esc(g.g) + '">' +
+      esc(g.g) + '</option>'; }).join('') + '</optgroup>';
+  $('grupo').innerHTML = html;
+  if (sel && grupos.filter(function (g){ return g.g === sel; }).length)
+    $('grupo').value = sel;
+}
+
+/**
+ * Al cambiar de grupo se recalculan los tipos admisibles. Atarlos evita la
+ * sesion imposible: una clase en un grupo de tutoria, o una tutoria en 111.
+ */
+function cambioGrupo(){
+  var tut = esTutoria($('grupo').value);
+  var admis = tut ? TIPOS_TUTORIA : TIPOS_CLASE;
+  var antes = $('tipo').value;
+  $('tipo').innerHTML = admis.map(function (t) {
+    return '<option value="' + esc(t) + '">' + esc(TIPOS[t].corto) +
+           '</option>';
+  }).join('');
+  $('tipo').value = admis.indexOf(antes) >= 0 ? antes : admis[0];
+  cargar();
+}
+
+/* La portada. Elegir el grupo es una decision, no un valor por omision. */
+function irPortada(){
+  if (inf.abierto) { inf.abierto = false; $('informe-vista').style.display = 'none';
+                     $('informe').textContent = 'Informe'; $('pildoras').style.display = 'contents'; }
+  $('informe').style.display = 'none';
+  if (dia.abierto) { dia.abierto = false; $('diario-vista').style.display = 'none'; }
+  $('diario').style.display = 'none';
+  if (aio.abierto) { aio.abierto = false; $('aio-vista').style.display = 'none'; }
+  $('aio').style.display = 'none';
+  if (rev.abierto) { rev.abierto = false; $('rev-vista').style.display = 'none'; }
+  $('revisar').style.display = 'none';
+  if (aula.abierto) { aula.abierto = false; $('aula-vista').style.display = 'none'; }
+  $('aula').style.display = 'none';
+  if (nota.abierto) { nota.abierto = false; $('nota-vista').style.display = 'none'; }
+  $('nota').style.display = 'none';
+  if (foto.abierto) { foto.abierto = false; $('foto-vista').style.display = 'none'; $('foto').textContent = '📷 Pizarrón'; }
+  $('foto').style.display = 'none';
+  enPortada = true;
+  trabado = true;
+  $('portada').style.display = '';
+  $('candado').style.display = 'none';
+  ['campos','barra','lista','panel'].forEach(function (id) {
+    $(id).style.display = 'none';
+  });
+  $('avisos').innerHTML = '';
+  $('h1').textContent = tituloGrupo();
+  $('marca').textContent = '';
+  document.documentElement.style.setProperty('--tinte', TIPOS['Clase'].tinte);   // V24
+  document.documentElement.style.setProperty('--fondo', TIPOS['Clase'].fondo);
+  $('guardar').style.display = 'none';
+  $('volver').style.display = 'none';
+  $('tutorias').style.display = '';
+  $('borrar').style.display = 'none';
+  $('todos').style.display = 'none';
+  $('barra').style.display = '';
+  $('cabeza').style.display = 'none';   /* V19: la portada lleva su propia cabecera */
+  pintarPortada();
+}
+
+function tituloGrupo(){
+  var g = $('grupo').value || '';
+  if (!g) return 'Pase de lista';
+  return (esTutoria(g) ? 'Tutoría ' : 'Grupo ') + g;
+}
+
+/* V19: portada con cabecera propia (saludo y fecha) y los grupos en tarjetas. */
+var DIAS_ = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+var MESES_ = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+var LOGO_SIAEF = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAApGElEQVR42u29eZRdV33n+/ntfc65Y81VUqkkS7IseR6xGIxly8ZJ0zgkYIjoEOhuCAlJOsnLI3msfishz3bS3SGPZIU0r8mCDp2hoTGoA4bFo+GBAWFjDJYtj5qsWSWpSqUa73zP2Xu/P865t6okWdZwr0oS2lpnaVmuumffPfzG7+/7E85lPPigWv8D1KZND0eNf1rxb/8+nZLyTcZEd4lwE9beCG6ZE7I4yYrgcXm86nAQgSuLowwyjFIvOceLSuSJunS8sP8fP1ht/Oz69Q96m+7B8vDD9mzfJ2f9exu+rNj4HgOw+n1/0+m0vUeQB4B1WLdKBYHCgXMWnMU5B87FX/GsX/szsP0IiCAiIAoRBQK2Xrco2YPjCSfuq2LUD3Z94fdnANjwZc3G99jkA9p8AOKXGYA1/+avloL3mzj3QfH8ZSiNi+o4G4F1FoXDicx5jyBnM82fkTG7Nq55IsQ5LIISJcpDvACswUX1YUT/N+XJZ3b8t987fPzetOMANG/94vd/IpcX76Mi6veUF/S6qI4zkUXE4lAI6vJutkVAWASLc0q0p8QLsKY+jjGfKk1Nf+LINx4un6k00Ker69m0ybF1o1v9q3/59kD7X9Z+eoMzYcZG9cg5IyKiAJXc8cujPRJCGmvsrHHORkYgr4LMPX46eGf3jfftn3zkwzvm7dk5S4BErNz+4Q/70+Vr/1y0/4fgsFE9ArSIiGuorotQ48JFOm8HIuCcc4BRXuCB4Gz0l12ZbX/0zGc/G7Jhg2bjRnP2ByDZ/NUPfHwZudQjKkjdaarl2OIUURe/MpfjjsJF/D2cswA6nVU2rD0u1dJ7X9n4sUOvZRfIa23+Vb/y8RvwUl9XXrDK1MuRiFx24y5k6eBcpIOsZ6P6HqLaL+1+5P98+VSH4OQHIBEd8eYH3xelB2xUvwQ3/9J0SZ1zkfICD2ePurD2lvgQnFwd6JMafJ/+tF39vo8vQ/vfFeUtjTcf77L7dpEoBEE5ayLRXgci9/ded9dXJr/8/0ydzDA87vg7YcN71OrBdZ49Vn9SB+nXmXrlsti/qNVBxjNh9VnjF+/cX74hZOMGC9I8BPP99Q0bFRs3GjtW+Wudyr7O1MrxzacRwbv8XEyPCJ6plyMdZF+na5m/YuN7DBs2qpNLgIbR96t//g7l5R41YTUCPOFy5PZiNnGSqx5pP+2F9co79j3y778+1yiUpuh/8CEZ2Eq2w8u9qLS3wkahQ0TJ5dj9RW/kOues8nyxJtxX0uqm0auKFR5+yIG42AjccIPm079rl9z0tj/Rqewv2bBqENHys5F6ueS/YxI5NDqV69Nh1Uz9lz/5Hhtu0Gzd6AQeVPCwW/XAJwZI250iusPZKElHXR6XkkUoynM4U3BVdfWer350DB4Uj/UoNhERRL+l/FyXqZcjAS9O3V4el5J3aG1kdJDtcpR+C/hT1qMFkMXv/0Q2G0Y7lPaWOmvsCd7B5XHJZBPF02LD8EhH4F/9wuc/WlaAy0XmHuWnl1oTWZxTl37C3jUCJswqup+B7yxOuShyOsgMFet2PeC8RD+8V0QcMOf2u0tzDURQSmGsJYrivJanFUoprHUxckkuabfQIiKIeS/wTbl+w4P5iqS2Ke0tszZywqVr/Gkl1MKIUqVOPpuiM5sGYKZUpVipkcsEpHwPY90lLAecU8oTa8LhchBc61VUcJughqyNEq/o0vzySglTxQrLF3fzv717HT+3dg1L+7twwKFj03x3806++NhzHBydoiufxl66h0CsjZyIHsqY+loPy10S+MqFVQOiLzXx55KbP1Oq8sv33Myffuit9Hfl5v3MQHeOW1cP8YG3vZ7/63Pf5n/+4AW68mmMdZeeNojRJFZ8X0s9Wuc5cTfMxSBeat6fVoqpQoUN997Cp//gXQBExqJkVtk5B9Y5+rtyfPoP3oXD8T+//wLdHRmMsVyicQGccK0S5GpnLVyCh10EamHEisEe/tOH34ZzDmtdYvTFsa7YKBQ8PWsE/vmH72f54h5q9ejStIgc4pwBJ9conBvCmjgfwKV3+0uVGr92/xvozmcw1qGUnNJOMNbRnc/wa/e/nlKlhlaXYkjECdYiMOQB2QROdkm4foLgiG9ytW5IBx5337IK50CdxnVWIjgH629dRTrwqNZDdENaJJ99KSQS4j23Oc/hcjE8wMnFKgREpCnerbMoJWRSHtlUwFB/J8sWdSWiXE7rs0Rg6UA3t129lCPHZijX6lRqEdbGtkNDfbiL1mByEscEJOsJ+CTnWi4yCSAiWOuIjEGJkMsE9HXl6OvMkUv7eFqRz6bOKq+llLBysIf+ziyRsRSrdSamyxybKVGu1LHOoVVsS1yMB8HFRl/guQRfLheRSIs33hJGhpTvsaSvi0U9eTqyaQJfx2IcsNYyNlXk6GSRzmw6+dLymguDE45OFhibKpJLB6Q9n0zKp68zy4qwh0K5ytHJ+HNrYdSMJF5MB6Gx317s+kliGsoFnbkXid21MDJkUwHLF3cw2NdBLh009Xs9MhRKVaZLVUrVOvtHJvn2T7az5t3rMMahXgPlEHsJwrd/sp1NW3azYrCHXDqgK5emI5cm5WtSXTl6O7NcsbibkfECI+MzlGthfBASG+JCNhLm2jHeXOPPXaAqQJLZhZHF9zSrl/Yx1N9FOvAQEYy1TJdqjE0XOTZVolipxRa/CFoJ//1bT/PBX3gD2ZSPPYUnYK1DK6FYqfNP39qMVsLIeCER90I+k2KgO0d/V558NqAjkyK/NGDZQBeHj01zYHSKMDJ4Wl3Q6znPU+q+/p6HZstS5YL05a1zGOsY7O3ghpWDLOrtwEuSN5OFMrsPjbP70DGOTZUII4NSCq0FJULge4yMTzMyUeD+O65HRIiOC+44B8Y6tFaICH/wqUd54oXd5LNpBNBx1pxaPeTYdJmjkwVKlTqeVgSeR+BpujuzDHTliIylUK6BcEqX80KRqrr7unsfuiBLpCV26UIT6/kbVg5y5ZI+Aj9GsU0VK2w/MMqew+MUKrX4tmt1QuDGWUcmFbB5+0H2HpngTdevbBqGcx+lhGNTRf7gU4/y5e89l8QN7Lw7EUuUWNfPlKuMTBQolKukUz7pwCfwPRb1dJDPpJgsVKhHURJHcLP36wITCrLy3Q+7CzWKF0aG/q48165YRCYVgINKPdbrh49NY5KoXlwk+dqZwKlihRWDPfyr+17HXbdcxcolvQDsPTzO48/v4Uvf28KBkYlm0Oh0XM/IWLQShvq7WDHYSybwQaBSq7N9/1GOTRfxPX3Bhthl5bsfchfc1QciY1i1pI8rh/qSIAwcHp9m1/AxavUIz1PJJrxWAGv22mmlmungVODR05EBYLJQoVaP5qSD7Qm/+6php7hClyiypAKP1cv6GeqLs4zOOfYcHmfvkXE8rY+Dol4Yyy4r3vVQzOFxgZgAzsXG2DUrBrhiUU/zlr1ycIxDY9PohqV9lgsoIoml7qgngJAgOUzWubN25QTBOosxjqUDXay5YiCRTsLB0Ul2HDiKUurCyS003EBJ/F630G5gcpMAblw1yGBvJ845ipUaL+8ZYaZcJfB082adAzgWg8MC+cAiQCkS1DneSIdDRPA8YXhsiplSlRtXDZLLpLhiUQ++p9m6b4QYcCQXRiDIJVQurpkKXLgyJucczjpuXLWEwb4OHI7pYoUtO4YpNDZ/HtHU2T9KLIW6z1sGh/m5K45QqHsosef+PZL5BZ6mUK7y7I5hposVHI7Bvg5uXLUk/p4LXDLW2G+HQ10oGskYy7UrF7OoO49zMD5dYsvO4divbmx+iyXgPYuH+RcrjtJq8I9zDs/ThJFhy85hxqdLOAeLuvNcu2LxgmMM5mp8D+fmwEHOPzmHIETGsGbZoiZEa2KmzAu7DsUZPCW4hjvmWuRdWMXiVInrO4/RNdDNUK5Koa7xlMO1YiEESAJO1jpe2HWIW9Yspbczx9L+LsLQ8MrBo/HBnptdXAAzQC0oQhcIo4ih/i5WLunFOkehVOXF3YdwzqHUHH3vWnXuHBWjubVnjP6gwmC+xusHJ6mEKrYDXOvIh+Z+h5d2H6ZQqmKdY8WSXoYGugijKL4HCyh+FQtz/5EEmtWRTbNm2QDWOqq1kOd3DRNFpmmptxwKg8M6uGvRIbQ4tIL7lh/DOpmjJ1uJwY1D0mFkeGHXMNVaiLOONcsG6MimiYxdIJPQJQfAza0jPr9GnxbhuhWL8bXGOcu2fUeoVMM42jbvYLbqicV/n1/h9b2j1K2iFinevHSS/kyN0KoWG8OzFrdWinI1ZNu+EZyz+Fpz3YrF6OZBP89Pst9q3ua3852JvlfEfnhkDFcO9dGdz4A49h4Z59h0Cd9L0qptmIPCUjWaG7vHWZ4rULeauhGu7Cpz26JpyqFC2rQOzjl8T3Fsusi+I+MgMfTsyqG+Jp4hJlkUzotDlnxPNT8P2BaWijiZ4hy1MKRSr1Op1unKZVi+uAeHY2KmzN7D44kkaCNjBmCssG7RYQJlY8wAgtaW+1Ycw9gGKKZ9Us/Xmr2Hx5mYKeNwLF/cQ1cuQ6Vap1KvUwtDcA6tG6jldrmC8Wd7DWBAOwAhWinqUUSxUKMrn+GKRT1kUz7jMyUW93ZQC0PSvs+eQ2Nz/Pv26bzICl1+jTf2jVKzGpXowChSrFs6SU86JLRCe5N4Duscew6N0dOxnFoYMjTQidZCX2eOci1kdGKGiekSHdk0vqfnhKbbAAhpIGBaBghJInqeVsyUq/R2ZPmdd9/NO+6+hRWDvfieplyts+/IOJu2vMIX/7/NjE0VyaYCjI3L1lp+DiS+2WXj8Ya+UVblZ6gZjdIOJVA1mtU9JW4ZmOGJQz10+AZLe+bhnCPwNWNTRXYeGOVXfn4t629bw8olfWTTAWFk2D8ywdd++Dx//42nmCiU6cymYmOxRWvTlPYu4e6XeSrg3GP5cSVOhbXXreRTf/geVi8bmPczXfkMt6xZxi1rlrFsUQ//x3/+CvUowtca61pfoBAjgiGyijsHjpDWhnKkmz6wdRD4lnuXj/P9A71I4HCWNs1DqNcjsqmAj77v53ngnlvn/Yzvaa5bOch1Kwf55be8jt/7qy+xedt+OrKtq1SaDQQlRuBcO+BcHyVCqVrnhlVDfPk/fojVywaIjEkSLTRj+dY6jLG8655b+dwfvx9n454C0gaNJziMFTr8OncMjFCzCjXLlIYSMEax/ooJulIhkZ0FgLd2HjQTTp/74/fzwD23YoxtFqS4OVVKkTGsXjbAl/7Dr3PDlUOUqvUm1rE1NrlLAkGNt7bIDWxs4l/8zgOJn2vwtG6WYkkjI6diAEcYGe69/Wr+7S/cwVSxHKNoXKuNP0fVaK7umGR1Ryz+5bjgUDVSXNNb4vq+IpWGN9BaNwClhOlimQ++/U3ce/vVhJGJs5vNuoM4UqlE8LQmMobOXJqP/847m3mGVs2lse/qBOVwDo8WoViucufNV/HGG1YmAEv9moaidY5f+8U305XLzMK1Wrb28QGoW+HOgSPkvBBzkiJ4Y4V0YLh3+QR1k/z/VrqjCcahO5fhg794ZxNWfqrhaY21jjfdeCXrbrmKQrmKbtgB5x6emBsJbJ0FHkYRd916VexinUYkr3H6r1raz7UrFlOt1VtohcfvN07IeRFvXjRC3eqT5uRFHNYq7lk+Qd6PmM3XtGZdlEC1FnLNisWsGuqLYyKn8UUba7jultWEkWnhuiSZ0fmR4HM/WlopVgz2NsXZaU3Hxrn0of4uosgkv9iaayc4akazumOaazqnqRp90ty/EqiEihv6i1zTV6QaqTkHsQVzESGKDEMDXWdUVdRYwxVLetFKWjSf2b/i/FcjR92C6FIDwXM2l2fW322R6E1OeM0o7hg4Qqcfi/9Xf7+QS0Wsv2KSWqQQbEvn0kh7n01iyRg7GyRrgVps7LuajwY795NlnGPX8NgZ7b+oGKq9f2QiBlDa1sW7LUJaR9w5MJpY968BQbfCvSsmSHsGa6V1xrF1+J7mwOhE7NOfpp5rrOGug2MY15r8yFwMiJpFh5z7sNaR9j2+9/R2bJIFc6dz6x28tOsQO/ePkE55LcsCNqz7K/MzXN89ScV489y/E9WAoxpqbllUZE1PiUokLauXdM6RTnns2DfCS7sPgeM1I3wNt9o6x/c2byPtey2hrpl76VUjUdEQC+fyx1pLLu3zzLZ9fPUHW1Aq1nunWhTn4nzBJx95jFoYoRrl3S34I03xf5TuoE50GpHOyAqd6ZB1y6aoRgoR17L5KGKSqk9+8btNNPGpDnsUGZQSvvr9LTyzfT+5tI+19txn0tjvVruBjahaJhXwx59+lF0HjzZj2XHpdhIAsjaxE2J/9+8efZyv//A5unLppkRoVcYzUIY7F43Ert9pGl3OCj+3coKUti0NSRhr6cql+foPn+fvvvZE4iLH6u9ka+R7mlcOHuWP//ZRMkEwC11roRuou66+86HWlobFeLhCqcr/evIlrl05yKqlA/OrcJJAUBhFfPKRx/izz32DbDqYo2+lJeK/bjVX5Iv8u2u3nSgElUZEyHRkEaXn/S/rFP2ZkP93dz/jFR9PtW5tcBD4mm//eCtKKdZetwLfawTK5q/RD57dyYf+7B8YmyyQSvkJqYO0tjSsa82dD7W6NDBOeHhMFyp86bubOXx0klwmRT00jE0V2HlglK/+YAsf+9tH+dJ3NpPLBPPZN1qRiRRHMfL4l0uH+YVlBylHXmzxigIXYWozWBOSzmrEVeNDoDwkyRp2Z0O2Hcvx9OFOsr5paV5IEDxP8Z2fbOWxp7cxXapgrKNcrTM5U+blPYf56//xHf7kM1+jUquTTgXYVmcE55aHN7KBrWQIscaSDjxqYcTjz+9iZGImRsluP0ChXKUeRqQCn56OLMbaFsO/4qPkieXuxSMJ3CvefBdVUKkeel73YXpWr4OUT334J4T7vgrhDOg0SFwyf9+KCf7xhcFEDbTuhrgEENnTkeWl3Yd5Ztt+At+jI5fmtmuWx6L/wFF8reJKpbagiJNsoJuTDWw1Q4hJPq63I0s+m2Jypoyxlmw6IJ9N4azDGEM78IY1q1iaLXFzzwRVo2Polamh80MsfeAfUN2reO6VIzjnuO363yJY8TZKT/w+VMdQKqAWKl6/pMDyziojpYBAudaWezswxpBN+eQyQTM5BpDPpujtzHLk2FTi+jna1EpiNtgl7arzogHtdkRRzLPjXPxlbZsqJpVYKpHm9v4JBrJ16s7HKYW1loF/8RcUUlfyzt96kLve8zvc/a9+jwd++yGmZTnptR/DOouIpu58FnUY7lhWpByqU7qP5yQpk7VoZEjjNZrDYdCuqtJmJDB5QbvoTQSXECbEEUJr24/8cU7wxPCWvp3o+hQ6mkGXj5DqWkZ66R188nOP8LXv/pSOfJ7OfI5Hv/MT/ubvH0H3rUVlFiPVw6hwGsJJ3nrFXjyxLcNLnDqOYjHGIsSEFNLudcLhzTtlrT4EcwEsbj4HTzsXM3LQFRgGbrifg52K0Ao2rNKxaA3OOZ59+RXynfnmoc935nn25V0xbnHFBwkLB0AHRBquykX0bNpPJYxRzG0/vM2aiWT721hXLq7BEdSsFJPWF/+42fi3SnLe7jywgs9U6jzNz3HnqmspV2tYB8VAuFaEtTddzde/8xSdubg8vDhTYu1NV4MIMwO/gBnwcNYiOcXmJ15mqvhZcplU21TWvI6PSfanGQ9p23rF+x13A5UGg4VrvaFJHNRwiS2gGmwObQVeCtYYnn/hedbfOIiu1/CVUC05JgvdfOQD72Dzi7t47KnnEIR3vvVOfv/f/CLVeoStz6ATFjIVZXn8qZ8SmQiRVFtvYwxbjw+vayR/aKO6TPbbm3fEXDuqEB3W2AR9Mkuo0E5SSocl5Xts3XuEiZkK2UwqMawcz71ymDfesJyv/e3HeH77HpyDW69bhbFw6FgBEQ8EfN/n6GSJzdv2kWn44W0VAK4ZBMK55H1trhtsqIB23kSX4NsAPE+hlRBGDpH2vdc58DzN6MQ0O/eP8MabVse8v1qo1SOefGEfywd7uHrVCjKBZrJQZbpcp8GZaKwll0nxxHM7GB6dIJ9Ntz4Qc7I5a4WfMIyFkeF8lO2qtr4i+dBKrY5NYtuB77VflyYxfWMsz27fmzCFuiZi2VjHzgNjfP+ZXewcnmCyVJsHvmi4rj98ZjvGmPNSu9eAi/uexlpLpVan3RogyYC6pJ+Qa4+ZkRAmNQidUr7HLDl1GxfUxuHol3cPM10soxNsoks2OvA9UoHG02oO0iYevtaMTxV5+uXdpAK/7bc/jgfEaktrhbGOaq0eq8t2nIDGfp9QGuZcyx8lQrUWEdk4tZnNBAngoz3vY06qM/A0R8Ym2XVwJNlId1wq+uS+eDoV8OIrB9l/eCw5sK6tc20c2GwmiCnrjaFaD2cN5pa/b7YUoOV1AcdnHUWgWq83T3RnLtM0dNpd/ygCURSxZdvexLp2p1fYohWPP7uNehih5HzUacYGYGcugxBT4VVr4WxHk3a8s5EvifGKLjGAXFv4+6PQUCxV6c5nyWdS+F7M8tluxixrwfc8XnzlAIVSFU+9NhWU5ymmCiWeenEXqcReaTeLunPge4p8JgVAoVQlSqhx2tXKpbHf6vhAYOulm2sSPjnnyKR8sumgCYdqr3SNDatDRyfYMzx6gho4mfjPpAK27h5m7/AoqcBLqnbaKv2bCbJMysc6x0xCLNUwXNv1XufOA0NIA9c2XSxTD+NT3deVP29t2ZTEHL9btu9DJzmJU83V05ontuygUqsnUbn2z9NaR19XPiaWCiOmC+XTwlNeHAwhSUlUsVSlUKogQH93Hk+r88KMYV2Mxn1h5z5KlRrqFNU4WilmShWefG7Hce5quzkDFP3deYSkiWW52pYSuQVjCBEgspaxyQLOOfLZNJ259CzQoZ3fM3EHDx45Flv1gX/SzKe1jnQqYMe+w+w6MEI68GNvpc2sKcZYOnJp8tk0zjmOTc4QWYvQdsvz/DCEzCVKGp8qUE86bAz2dzG/WVX7HiVCuVrjue178fTJOQcb9sKPtuygVK4msYG22/8451jS34WnFfV6xPhUEd1kTXVtZwhpLyDkuAxdoVxlYqoIDhb3dJBNp7BtQASdbHN9T/Pcjn2xblfzbYEGH2GpXOOJLdvwfT0bq2in7jeGXDpgoKcDHIxPFymUq6dUUy2maYwBIU2seLvlHY7hoxMYY0gFPkMD3TErSNv1rCXwPfYdOsrBkWMEvjcvCBQXbQTsOjDCjr2HSQc+1tm2zkkS63/JQDfpwCcyhkNHJ47LzLWPKrax74q5WeC2noE4FDwxU2KyUAJgSX83mdR8l7Bd74+bSFZ5fvtefG9+9ZFzjpTv8aPntjNTqsTeQrt1f+JyLunvBmCqUGJiphSjp1x7bY/GfkvDDWxXJPCkMsBaDo6MJwvgs3Kofx7qtX3nLz6Az23fSy0Mk9q8BAyrFJVayBPPbsfXCmdd29fBGMuVQ/1kUj4mWRPXuAjnx/qYwxBynogiG5twdGKGsckCAEMDPfR0Zoki01ZVEKsBn90HRzg0Op7E+OPLlg589g6PsnXXQdKpIDFO2yX6HVFk6OnMsmSgB4CxiQJHJ2bOm2u8MESRx6U29xwcbVKkXHXF4gQo0j63sNFGvlCq8OLO/fhJksdaSyrweeqFnUwVYhHs2heAb9ZCXnXFYrSOKWT3DI8inBeH6EQ3kBMgQedHCkwXywyPjiNAb2eOVUsXEZ5ECsScOfFzTsSJyXXXSrFl255Y4oigRFEPI374zNbZ4Is7N2LMV5uvJECPVcsW0duZQxCGR8eTdLU6z5SxiQRYCKroBp/+nuGjTCUG4cqlAwz0dBCGcct2pRRaKSJjqNRCKvUQY2yzXevZYvAD3+OV/Yc5fHQCX2uCwGP/4aO8uHP/PIP0bFrNaqUwxlKph1RqIZExyXzjVjH1MGJRTycrhwaaht+e4aNt6YdwZoAQ2gMIOTVrd2wIbdtzKKFNd1y/ammMvrWOYqnCdLEcs4mvWMzqZYvIpgOmCiVK5blt3c9s3p6Os30v7zqA52lSvsdPX9zFsckZPE+d4efN0uKUyjWmCiWy6YDVyxaxZvliOrJppotliuUK1sYR0OtWDSE4wihi655DGGNRC8HWnux3XBqW5ObP9yHwtGK6UOaV/SPccNVSUimfm69ezhPPbufu26/lN979FtZefyU9XfkkTFrgxy+8wmc2PsZTL+yipzNLfGHdGUVAlAjPbN3NW9e9jsgYNm1+eY74P7PPUwompovccfNqfnPDfbzp5jX093QgCJMzRTZv3ct//efv8aMtO3njjVeRSvko4JX9I8wUyklM4vzL4cZ+y5L7ftstVOfQRkf3KDJcs3KIK5f2U6mGvOu+1/Mrb3vzq/5eZAx/+pmv8Ddf+BYd2UyTZPF039nwwf/mj36DKwZ72fCRT1AsVxM9fPqfIyIUyhU+8v638bEPP3BKSrxH/teTfOWxp8mkffYeGmPHviOJ6GeBRlIe3nHl6x9qZD2bRI7n6Znbym18ukgUGf7dr/w8v/zzb2wSJYjMDVzGLWS1UrzlDTcwU6rw+LPbyKSDJkHl6bzT05qJ6SK3XbeKmWKZL3/rR+QyqTP6DK0U04USv/vet/Jnv/uepIfxifO1Nr5fN61Zju97PPq9zew9NNYsklmop7HfbQeEnM6jlVCp1ujqyPKOe9cm9XE0e/lKYlGLSNNNs9bx8G//MtevWkqlWo+pZc4AKCICT7/4Ct//6YvJgpw++EIhVKp1rr9qKQ/99rtj0EhiXxw/X61V0955571r6e7IUqnWYoiaW7g1Pw4QssBPogY+8I71c5C7ckqQR8Oif+/b7qRUrc3xDE4DI2At2UyKJ5/bxqanXyKXSSXW/2lmF1WcXfzV+9c1cQPqFPOVOeCOD7xjfUz4KHAhrL0HC98wNo6M5bjj5jXNzOFpcfk4WHfbNeSaEDN3Rkihaq3edOE4Qz7DXDrgrtuuaTKRn042FOCOm9fQ25mb7Yu0wOuvaFdl8BmMKDJ0dWTp686fUQtYEVjU1xlTqZ9FWrlZisWZ9jg05LNpBno7Y51/Bp/R252nK59pVkst2Fh4N3DOVZaYUsacRQ6+waw1j2H0PCTSnXNnFTRqMIDJcRuxUIdAyRxO3YWZQ9xHZ3y6wKHR8dfkzjueY3DP8CjjkwW0SlouSbvPahzxOzZZYM/B0TOe7/DoOBNTxVdFJp3P3sEJIIQm/HihDBGtFTPFMt98/Lmki/dpljeJ8MLOAyzu60xCrWEiWl3TEm9F06vG50TGUA9DVKJ6XnzlwGm3cbHJfL/5+BZmSuU5COUFepLS/faWh58Bo1hHNs3ffeUxPvDO9Qz0dMZxf61eJRBkm2nlZ7fu4Y5b1lAoVxmbmOHYVIFCqUIYmmZOoWEvNPp2u9egUJ3F4zusNU0Xryufpb+ng4GeTvLZNM9u28vYxAwDvZ3NOb1aX2RPK8YmZ/i7f/4eHdl0UjK/cCGg5iUavOfX66D8hYgEzrOSdRxYuf/u1/HI//37cWAlAYrIHL6kxmaUKjV+46HPMDlTZFFvZ1OVhlFEoVRlulBmulimUKpSC8Nma5b5fYtPXJBmYkcrUoFPRzZNV0eWrnyWjlwa3/Oaczo6PkNvV57/+vBvkk2nml1ATzZf6xzv/egn+ebjW+jqyC1wA+nmXocyuP7XpxDVlYTBFrSxvVaKqUKZf7nuVj7xh+/nyqWLTvpzL+8+yEc+/o/86Lkd9HXl6e/pYHFfF535DIHvJ3H92F2rhxG1ekitHlGuxTWKYWQwxsaeg8Q6XWuF72nSqYBsKiAVeKRSPoHnxYkniQ24ehgyU6wwOj7NsckC49NF7rztGj757z/A9VctO+l89x46ykf/8r/z7R89T1fCi7iwHkDCRoGbksXrf+OQiAw1uzYs7MRiSVAsM9DTwdvX387da69n9RWDWOfYsfcw3//pS3zz8WcplKp05DNEyWaKEvKZNH3defq6O8hn0gSBNxudm4UmNvPuDanRVA9z+ho1YGSRsdTrEcVKlfGpAuNTRYqVKs7GtouvNTOlCh25DPffdRv3vuFGrrlyCCXCrgMj/PCZrXxj0zOMTRboymfjm7+wq5yEQpXg7GFZfPevP620XutsZGMe1YUfWsXNpArlCiJCLh3H6UvVuMK4I5tGa92s25ckmWFM7GJppUgFHrlsms5chmw6RTrlkwr8WV5epZrRO+sczsa8hWFkqNVDqrWQcrXGTKlCqVylVg+beQitpcl+EqsMhTGGQrmKc5BLB4gIpWoN5xwd2Qy+rxdY7M9nTxDlKWvMZg9xOxC11jlxIhfG9IyNDcDernzTSESgN5VrFnHOJW1wcwgptY7Tq/UwojpZYGxiJkHpqISiJiGF0KqJKTAJP1/M2m2IIot1ttnnTymJASpa5vAKuHlFpUoJPZ2z88Mx57/dBbT5EO+1Asx2D8vL6DnAuQvkFMRsou44alV7Gr9nm+Lc0zIncEOi9y21+nxyzIbma/ytlKBFnxBbOhVbtzvJ/C6kTeckgSeH3eYpkSecCa0kZWLiHBf/mMPr6U6shmm0a5E5CMT57rA7RYDOXfQrI6BsVLcW+7iKJNjirD08pxz10h/zcaJtJWO6IEVATN48nK73bFZjmz5dBL4vynM4jLsQ0sOXH9pVEobDiPIcyA+Gn/rrStw8WtQjztp/DS7uIYQsvKtyebRBK7ok/G9FxD0C4AEinfoHZqp+SLQeSmKU6mdHJP5MDYvSYsP6IV3xN8UtNNY/qI9847Nl4LOiPDkvJH6Xx0KpfyvKExR/e+SZz5ZZ/6CWuH8wbnDdB/st7BSRTpyVBY8KXh7tiP45h5tWjmtGnvj7Y4DEPGQbNujit75QzF5xS0b7qXutiYyAurxql5Ttb7QfaGeivxh94h++yYYNmq1b7SxByIMPyuInd2dc2XtRtF7pTORE5PIhuDQuvxXtibXRXpUxN4+++aoKDz/sADdbX7V1q4x+5/MlnP3fJY6U2Msu4SXg+sWhHSsiItZ9ZPQ7ny+xdWsT+jBbyrJ1q2PDBl369he3Z5fduEj56Te6KIqY2+b4slVwMQVCGzS0kQrSng1r/+Xok//012zYoNm40bzalgobNqjVhUFvpjDzhNL+WhvVo7iLAiw0aOTyOCOwR7z5XuBZE27u7Ohct6tjJGLjxnn4eXXCb2+83u361qdqkXHvtCbaJ9rzcDY6nxwCl59zr/vH2Ui051kT7Y2Me+eub32qxsbrTwh6n8TIe9iyYYOeeOqfDgnVtztrxkR7HtaZy7frYgn3OCPa86w1Y1EYvn3iqX86xIYNGh62r0YXd+JIdMWiN/3qTWjv66K9lS6qhyD+5RW+oFVAKF7gO2P2ijW/NPrjz790vN4/vQMw5xAsuX3DcpPO/LPoYK0Na0ZwwmUX8YKL8oE48VPamfrTYa327snNXzp4qs2f7wWcbCSeQfG7G6d6ll79eWOlS2n9JpQSZ200p8L58lhg7IxoT4tSypnoPwe28v6jP/3y+Gtt/hk4dg+qhv7ov+Nfv10r+U8o7yZnQpyzkYCeVwJ72WVsI5i/2Y7POTAiyhPtg41eNDb6o2M//h/fOH7PTjX06b19k0tcRF3+9hd39Cy9+h9CVAW4SXlBB86JsyQlORcQrozT48u9eBKfzuLE4nCitFJeoJyzx3DuPwa28qGRp760NQnxNvbstNfg9MccsdJ/+/uWSKB+E+FDovQyEcFZA9bgHCZhI5JZ4PVluXDaDVeb2LSY2FUEjdKIimsKnYmGQT7nPPuZY49/4cjxe3Oml+DML8+GDarxst43vK/TU9znRN7l4A5xbpV4nsyjHcEtaDHkRTVEYrzibGEiLoqsE/YK8mNx7iuR5bGJn35hZs7G27MRZud6I4X16zWbNkWNf1hy+4ezUVC+FefuBFbj3DWIDDnnuhC6BFKXd/iUt7+GY1pEpnHuMCI7EdkJPOnVs88deeaz5eYPr1/vsWmTORct9v8DmwCBUlu3ow4AAAAASUVORK5CYII=';
+var LOGO_ESIME = 'data:image/png;base64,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';
+
+function pintarPortada(){
+  var clase = grupos.filter(function (g){ return !g.tut; });
+  var tut   = grupos.filter(function (g){ return g.tut; });
+  var tarjeta = function (g) {
+    return '<button class="gcard' + (g.tut ? ' tut' : '') +
+      '" data-g="' + esc(g.g) + '">' + esc(g.g) +
+      '<span class="cuantos">' + (g.tut ? 'Tutoría' : (document.body.classList.contains('esime') ? 'Clase' : 'Clase · asesoría')) +
+      '</span></button>';
+  };
+  var d = new Date(), h = d.getHours();
+  var saludo = h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';
+  var hoy = DIAS_[d.getDay()] + ' ' + d.getDate() + ' de ' + MESES_[d.getMonth()];
+  // V24: portada con identidad (logo de sIAef y, en la ESIME, el de la escuela)
+  var esime = document.body.classList.contains('esime');
+  var html = '<div class="hero"><div class="engrane"></div><div class="marcas">' +
+    '<span class="logo"><img src="' + LOGO_SIAEF + '" alt="sIAef"></span>' +
+    (esime ? '<span class="logo ancho"><img src="' + LOGO_ESIME + '" alt="ESIME"></span>' : '') + '</div>' +
+    '<div class="app">' + (esime ? 'sIAef · ESIME Culhuacán' : 'sIAef · Aula') + '</div>' +
+    '<div class="saludo">' + saludo + '</div><div class="hoy">' + hoy.charAt(0).toUpperCase() + hoy.slice(1) + '</div></div>' +
+    '<div class="zona">';
+  if (!clase.length && !tut.length)
+    html += '<div class="gcard" style="font-size:1rem;font-weight:500">No hay padrón todavía.</div>';
+  else {
+    html += '<h2>Grupos</h2><div class="grupos">' + clase.map(tarjeta).join('') + '</div>';
+    if (!document.body.classList.contains('esime'))   // V20
+      html += '<h2>Tutorías</h2><div class="grupos">' + tut.map(tarjeta).join('') +
+        '<button class="gcard nueva" id="nuevatut">+ Armar tutoría</button></div>';
+  }
+  html += '<div class="pie">' + (esime ? 'Instituto Politécnico Nacional · ' : '') + 'Pase de lista, revisión y registro en el aula</div>' +
+    (window.SIAEF_APP ? '' : '<button class="gcard nueva" id="appRapida" style="margin:14px auto 0;display:block;font-size:1rem">📲 Instalar la app rápida</button>') + '</div>';
+  $('portada').innerHTML = html;
+  Array.prototype.forEach.call($('portada').querySelectorAll('.gcard[data-g]'),
+    function (b) {
+      // V27: el toque cuenta solo si la tarjeta no se movio bajo el dedo
+      b.addEventListener('pointerdown', function () { toqueIni = { b: b, y: b.getBoundingClientRect().top }; });
+      b.addEventListener('click', function () {
+        var y = b.getBoundingClientRect().top, ini = toqueIni; toqueIni = null;
+        var semovio = (ini && (ini.b !== b || Math.abs(ini.y - y) > 8)) || (Date.now() - movido < 700);
+        if (semovio) { avisoBreve('La pantalla se movió. Toca otra vez el grupo.'); return; }
+        elegirGrupo(b.dataset.g);
+      });
+    });
+  var nt = $('portada').querySelector('#nuevatut');
+  if (nt) nt.addEventListener('click', abrirPanel);
+  var ar = $('portada').querySelector('#appRapida');
+  if (ar) ar.addEventListener('click', instalarAppRapida);
+}
+
+/* V31: enlace para instalar la app (PWA). La clave solo la da esta página (la del dueño). */
+function instalarAppRapida(){
+  google.script.run.withSuccessHandler(function (d){
+    var liga = d.app + '#u=' + encodeURIComponent(d.url) + '&k=' + d.clave, v = document.createElement('div');
+    v.style.cssText = 'position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+    v.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:420px;padding:18px;font-size:.95rem;line-height:1.45">' +
+      '<b style="font-size:1.1rem">📲 App rápida</b><ol style="padding-left:20px;margin:10px 0">' +
+      '<li>Toca <b>Abrir la app</b> (se abre en Chrome).</li><li>En Chrome: menú ⋮ → <b>Instalar app</b> (o «Agregar a la pantalla principal»).</li>' +
+      '<li>Desde entonces abre sIAef con su icono: pantalla completa, sin la barra de Google.</li></ol>' +
+      '<div style="font-size:.85rem;color:#555">El enlace lleva tu clave: no lo compartas. Si se te pierde el teléfono, pide una clave nueva aquí y la anterior deja de servir.</div>' +
+      '<div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><a href="' + esc(liga) + '" target="_blank" rel="noopener" style="background:#1d3557;color:#fff;padding:10px 14px;border-radius:10px;text-decoration:none;font-weight:600">Abrir la app</a>' +
+      '<button data-x="nueva" style="padding:10px 12px;border-radius:10px;border:1px solid #ccc;background:#fff">Clave nueva</button><button data-x="cerrar" style="padding:10px 12px;border-radius:10px;border:1px solid #ccc;background:#fff">Cerrar</button></div></div>';
+    document.body.appendChild(v);
+    v.querySelector('[data-x="cerrar"]').addEventListener('click', function (){ v.remove(); });
+    v.querySelector('[data-x="nueva"]').addEventListener('click', function (){
+      if (!confirm('¿Crear una clave nueva? La app instalada con la clave anterior dejará de funcionar hasta que la vuelvas a abrir desde aquí.')) return;
+      v.remove(); google.script.run.withSuccessHandler(function (){ instalarAppRapida(); }).withFailureHandler(falla).api_app_clave(true);
+    });
+  }).withFailureHandler(falla).api_app_clave(false);
+}
+
+/* V27: cuando el aviso de Google o el navegador reacomodan la pagina, las
+   tarjetas se mueven; un toque en ese instante caia en otro grupo. */
+var movido = 0, toqueIni = null;
+(function (){
+  var m = function (){ movido = Date.now(); };
+  window.addEventListener('resize', m);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', m);
+  if (window.ResizeObserver) try { new ResizeObserver(m).observe(document.documentElement); } catch (e) {}
+})();
+function avisoBreve(t){
+  var a = document.getElementById('avisobreve');
+  if (!a) { a = document.createElement('div'); a.id = 'avisobreve';
+    a.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#23282b;color:#fff;' +
+      'padding:10px 16px;border-radius:10px;font-size:.95rem;z-index:99;box-shadow:0 4px 14px rgba(0,0,0,.25);';
+    document.body.appendChild(a); }
+  a.textContent = t; a.style.display = '';
+  clearTimeout(avisoBreve.t); avisoBreve.t = setTimeout(function (){ a.style.display = 'none'; }, 2200);
+}
+
+function elegirGrupo(g){
+  enPortada = false;
+  $('cabeza').style.display = '';
+  trabado = true;                 /* siempre entra trabado */
+  $('portada').style.display = 'none';
+  ['campos','barra','lista'].forEach(function (id) {
+    $(id).style.display = id === 'campos' ? 'flex' : '';
+  });
+  $('guardar').style.display = '';
+  $('volver').style.display = '';
+  $('informe').style.display = '';
+  $('grupo').value = g;
+  cambioGrupo();
+}
+
+/* El candado: mientras esta puesto se puede revisar sin riesgo de alterar. */
+function pintarCandado(){
+  if (!trabado) { $('candado').style.display = 'none'; return; }
+  $('candado').style.display = '';
+  $('candado').className = 'candado';
+  $('candado').innerHTML =
+    '<span>&#128274; Solo lectura. Nada se puede cambiar de un roce.</span>' +
+    '<button id="abrir">Pasar lista</button>';
+  $('candado').querySelector('#abrir')
+    .addEventListener('click', destrabar);
+}
+
+function destrabar(){
+  trabado = false;
+  pintar(false);
+}
+
+function sinPadron(){
+  $('lista').innerHTML = '<div class="vacio"><b>Todavia no hay padron.</b>' +
+    '<br><br>Abre la hoja de calculo, ve a la pestana <code>Padron</code> y ' +
+    'pega tres columnas: grupo, matricula y nombre, una fila por ' +
+    'estudiante.<br><br>Despues recarga esta pagina.</div>';
+  $('guardar').textContent = 'Sin padron';
+}
+
+function tintar(){
+  var c = cfg();
+  document.documentElement.style.setProperty('--tinte', c.tinte);
+  document.documentElement.style.setProperty('--fondo', c.fondo);
+  $('marca').textContent = c.corto;
+}
+
+var cargaN = 0;
+function cargar(){
+  // Cambiar de fecha o de tipo vuelve a trabar: es otra sesion, y entrar
+  // destrabado a una sesion que no se eligio es el error que esto evita.
+  trabado = true;
+  if (dia.abierto) cerrarDiarioVista();
+  if (aio.abierto) cerrarAioVista();
+  tintar();
+  $('guardar').disabled = true;
+  $('guardar').textContent = 'Cargando…';
+  $('avisos').innerHTML = '';
+  $('lista').innerHTML = '';
+  $('borrar').style.display = 'none';
+  var g = $('grupo').value, f = $('fecha').value, t = $('tipo').value;
+  var yo = ++cargaN;   // V27: solo cuenta la respuesta de la ultima carga
+  google.script.run.withSuccessHandler(function (p) {
+    if (yo !== cargaN) return;
+    padron = p;
+    google.script.run.withSuccessHandler(function (ses) {
+      if (yo !== cargaN) return;
+      previa = Object.keys(ses).length > 0;
+      var base = cfg().base;
+      marcas = {};
+      padron.forEach(function (a) {
+        marcas[a.m] = { e: base, t: '' };
+        if (ses[a.m]) marcas[a.m] = { e: ses[a.m].e, t: ses[a.m].t || '' };
+      });
+      anot.por = {}; anot.abierta = null;
+      cargarAnotaciones(f, g);
+      var local = recuperar(), pendiente = false;
+      if (local) padron.forEach(function (a) {
+        if (local[a.m]) { marcas[a.m] = local[a.m]; pendiente = true; }
+      });
+      conv = {}; convMsg = ''; reex = {}; resu = {};
+      if (cfg().completa) { pintar(pendiente); return; }
+      // Asesoria: se piden los convocados. Si falla, se pinta igual.
+      google.script.run.withSuccessHandler(function (r) {
+        if (yo !== cargaN) return;
+        conv = (r && r.conv) || {};
+        reex = (r && r.reex) || {};
+        resu = (r && r.res) || {};
+        convMsg = (r && r.mensaje) || '';
+        pintar(pendiente);
+      }).withFailureHandler(function (e) {
+        if (yo !== cargaN) return;
+        conv = {};
+        convMsg = 'No se pudieron leer las convocatorias: ' +
+                  (e && e.message ? e.message : e);
+        pintar(pendiente);
+      }).api_convocados(f);
+    }).withFailureHandler(falla).api_sesion(f, t, g);
+  }).withFailureHandler(falla).api_padron(g);
+}
+
+/* --- V17: ¿listo para el reexamen? (por parte) ------------------------ */
+function chipsReex(m) {
+  var r = reex[m]; if (!r || !r.p || !r.p.length) return '';
+  var varios = r.p.some(function (x) { return x.ex !== r.p[0].ex; });
+  return '<div class="reex">¿Listo para el reexamen' + (varios ? '' : ' ' + esc(r.p[0].ex)) + '? ' +
+    r.p.map(function (x, i) {
+      var t = x.estado === 'listo' ? ' listo' : x.estado === 'otra' ? ' otra sesi\u00f3n' : '';
+      return '<span class="pt' + (x.estado ? ' ' + x.estado : '') + '" data-m="' + esc(m) + '" data-i="' + i + '">' +
+        (varios ? esc(x.ex) + ' \u00b7 ' : '') + 'parte ' + esc(x.parte) + t + '</span>';
+    }).join('') + '</div>';
+}
+function chipResuelto(m) {
+  var e = resu[m] || '';
+  var t = e === 'listo' ? 'resuelto' : e === 'otra' ? 'necesita seguimiento' : '\u00bfSe resolvi\u00f3?';
+  return '<div class="reex"><span class="pt' + (e ? ' ' + e : '') + '" data-r="' + esc(m) + '">' + t + '</span></div>';
+}
+function tocarResuelto(ev) {
+  var m = ev.currentTarget.dataset.r, antes = resu[m] || '';
+  resu[m] = antes === '' ? 'listo' : antes === 'listo' ? 'otra' : '';
+  pintar(ultimoPend);
+  google.script.run.withFailureHandler(function () {
+    resu[m] = antes; pintar(ultimoPend);
+    alert('No se guard\u00f3 (sin se\u00f1al). Intenta de nuevo.');
+  }).api_valorar({ grupo: $('grupo').value, matricula: m, examen: 'asesoria', parte: $('fecha').value,
+                   fecha: $('fecha').value, estado: resu[m] });
+}
+function tocarParte(ev) {
+  var b = ev.currentTarget, m = b.dataset.m, i = +b.dataset.i;
+  var x = reex[m] && reex[m].p[i]; if (!x) return;
+  var antes = x.estado || '';
+  x.estado = antes === '' ? 'listo' : antes === 'listo' ? 'otra' : '';
+  pintar(ultimoPend);
+  google.script.run.withFailureHandler(function () {
+    x.estado = antes; pintar(ultimoPend);
+    alert('No se guard\u00f3 la valoraci\u00f3n (sin se\u00f1al). Intenta de nuevo.');
+  }).api_valorar({ grupo: reex[m].g || $('grupo').value, matricula: m, examen: x.ex, parte: x.parte, estado: x.estado });
+}
+
+/* --- Dibujo del pase de lista ----------------------------------------- */
+var ultimoPend = false;
+function pintar(pendiente){
+  ultimoPend = !!pendiente;
+  var c = cfg();
+  var lista = ESTADOS.filter(function (e) {
+    return !(c.completa && e.k === 'No aplica');
+  });
+
+  var orden = c.completa ? padron : ordenarPadron(padron, conv);
+  $('lista').innerHTML = orden.map(function (a, i) {
+    var st = marcas[a.m] || { e: c.base, t: '' };
+    var cv = !c.completa && conv[a.m] ? conv[a.m] : null;
+    var marcaConv = cv ? '<span class="conv' +
+      (cv.o === 'llamado' || cv.o === 'obligatoria' ? ' ' + cv.o : '') + '">' +
+      (cv.o === 'llamado' || cv.o === 'obligatoria' ? cv.o : 'convocado') + '</span>' : '';
+    var bts = lista.map(function (e) {
+      var on = st.e === e.k;
+      return '<button class="b' + (on ? ' on' : '') + '"' +
+             (on ? ' style="background:' + e.c + '"' : '') +
+             (trabado ? ' disabled' : '') +
+             ' data-m="' + esc(a.m) + '" data-e="' + esc(e.k) + '">' +
+             e.L + '</button>';
+    }).join('');
+    // En una tutoria se muestra de que grupo viene cada quien: es lo que
+    // distingue a un integrante de otro cuando no comparten clase.
+    var proc = a.p ? ' <span class="g">' + esc(a.p) + '</span>' : '';
+    // Dos lineas: el nombre completo ocupa el ancho y los botones van debajo.
+    // En una linea, cuatro botones dejaban ~150px y un nombre de cuatro
+    // palabras se cortaba justo donde hace falta para reconocer a alguien.
+    var claseConv = cv ? (cv.o === 'obligatoria' ? ' obligada' :
+                          cv.o === 'llamado' ? ' llamada' : ' convocada') : '';
+    return '<div class="fila' + (trabado ? ' trabada' : '') + claseConv +
+      '" id="f-' + esc(a.m) + '">' +
+      '<div class="quien"><div class="nom">' + (i + 1) + '. ' + esc(a.n) +
+      marcaConv + '</div><div class="mat">' + esc(a.m) + proc + '</div></div>' +
+      '<div class="botones">' + botonAnot(a, trabado) + bts + '</div></div>' +
+      (!c.completa && reex[a.m] ? chipsReex(a.m) : '') +
+      (!c.completa && !reex[a.m] && (conv[a.m] || st.e === 'Presente' || st.e === 'Retardo') ? chipResuelto(a.m) : '') +
+      (anot.abierta === a.m && !trabado ? editorAnot(a) : '') +
+      (muestraNota(st, c)
+        ? '<div class="nota"><textarea data-nota="' + esc(a.m) +
+          '"' + (trabado ? ' readonly' : '') +
+          ' placeholder="motivo (opcional)">' + esc(st.t) +
+          '</textarea></div>'
+        : '');
+  }).join('');
+
+  Array.prototype.forEach.call($('lista').querySelectorAll('.b'),
+    function (b) { b.addEventListener('click', tocar); });
+  Array.prototype.forEach.call($('lista').querySelectorAll('.reex .pt[data-i]'),
+    function (b) { b.addEventListener('click', tocarParte); });
+  Array.prototype.forEach.call($('lista').querySelectorAll('.reex .pt[data-r]'),
+    function (b) { b.addEventListener('click', tocarResuelto); });
+  atarAnotaciones();
+  Array.prototype.forEach.call($('lista').querySelectorAll('textarea[data-nota]'),
+    function (t) {
+      t.addEventListener('input', function () {
+        marcas[t.dataset.nota].t = t.value;
+        respaldar();
+      });
+    });
+
+  var av = '';
+  if (previa)   // V30: corto; con el candado puesto no hace falta explicar como se marca
+    av += '<div class="aviso bien">Sesión <b>ya guardada</b>' + (trabado ? '.' : ': guardar de nuevo la reemplaza.') + '</div>';
+  if (pendiente)
+    av += '<div class="aviso mal">Hay marcas de esta sesion que <b>no se ' +
+          'llegaron a enviar</b>. Estan cargadas abajo: pulsa guardar cuando ' +
+          'tengas senal.</div>';
+  if (c.completa && c.base === 'Falta' && !(previa && trabado))
+    av += '<div class="aviso">Todos empiezan en <b>Falta</b>: marca a quien ' +
+          'est\u00e1. Para escribir el motivo de una falta, toca otra vez su F.</div>';
+  if (!c.completa)
+    av += '<div class="aviso">La asesoria es voluntaria: nadie cuenta como ' +
+          'asistente hasta que lo marques.</div>';
+  if (!c.completa) {
+    var rc = resumenConvocados(padron, conv, marcas);
+    if (rc.n)
+      av += '<div class="aviso bien" id="resconv">Convocados hoy: <b>' + rc.n +
+            '</b> \u00b7 ya llegaron: <b>' + rc.llegaron + '</b>. ' +
+            'Est\u00e1n arriba de la lista.</div>';
+    else if (convMsg)
+      av += '<div class="aviso">' + esc(convMsg) + '</div>';
+    if (rc.n && convMsg)
+      av += '<div class="aviso mal">' + esc(convMsg) + '</div>';
+  }
+  $('avisos').innerHTML = av;
+
+  pintarCandado();
+  // Con el candado puesto no se guarda ni se borra ni se reinicia: esas tres
+  // cosas alteran el registro, y el punto del candado es poder revisar sin
+  // alterar nada.
+  // V: borrar se ofrece tambien con el candado puesto (pide confirmacion):
+  // una sesion llenada por error se ve justo al revisar.
+  $('borrar').style.display = previa ? '' : 'none';
+  $('todos').style.display = trabado ? 'none' : '';
+  $('todos').textContent = 'Reiniciar a ' + letraDe(c.base);
+  $('diario').style.display = $('tipo').value === 'Clase' ? '' : 'none';
+  $('aio').style.display = ($('tipo').value === 'Clase' || $('tipo').value === 'Asesoria Academica') ? '' : 'none';
+  $('revisar').style.display = $('aio').style.display;
+  $('aula').style.display = $('tipo').value === 'Clase' ? '' : 'none';   // V22
+  $('nota').style.display = '';                                          // V23
+  $('foto').style.display = $('tipo').value === 'Clase' ? '' : 'none';   // V29
+  $('guardar').disabled = trabado;
+  $('guardar').textContent = trabado
+    ? 'Pulsa \u00abPasar lista\u00bb para capturar'
+    : (previa ? 'Corregir la sesion guardada' : 'Guardar pase de lista');
+  contar();
+}
+
+/**
+ * Fija el estado de una persona.
+ *
+ * Redibuja la lista entera solo cuando el motivo aparece o desaparece, porque
+ * eso cambia la altura de la fila. En los demas casos repinta cuatro botones:
+ * marcar treinta y una filas no debe redibujar treinta y una veces.
+ */
+function fijar(m, e){
+  if (!marcas[m]) return;
+  var c = cfg();
+  var antes = marcas[m].e;
+  var visAntes = muestraNota(marcas[m], c);
+  if (antes === e) {
+    // Tocar otra vez la F de una falta por omision abre su motivo.
+    if (e === 'Falta' && !marcas[m].toc) { marcas[m].toc = true; respaldar(); pintar(false); }
+    return;
+  }
+  marcas[m].e = e;
+  marcas[m].toc = true;
+  if (!pideNota(e)) marcas[m].t = '';
+  respaldar();
+  if (visAntes !== muestraNota(marcas[m], c)) { pintar(false); return; }
+  // V17b: el «¿Se resolvió?» aparece al marcar presente a quien no estaba convocado.
+  var vino = function (x) { return x === 'Presente' || x === 'Retardo'; };
+  if (!c.completa && !conv[m] && !reex[m] && vino(antes) !== vino(e)) { pintar(false); return; }
+  var rcEl = $('resconv');
+  if (rcEl) {
+    var rc = resumenConvocados(padron, conv, marcas);
+    rcEl.innerHTML = 'Convocados hoy: <b>' + rc.n + '</b> \u00b7 ya llegaron: <b>' +
+      rc.llegaron + '</b>. Est\u00e1n arriba de la lista.';
+  }
+  var fila = $('f-' + m);
+  if (fila) Array.prototype.forEach.call(fila.querySelectorAll('.b'),
+    function (o) {
+      var on = o.dataset.e === e;
+      o.className = 'b' + (on ? ' on' : '');
+      o.style.background = on ? colorDe(e) : '';
+    });
+  contar();
+}
+
+function tocar(ev){
+  fijar(ev.currentTarget.dataset.m, ev.currentTarget.dataset.e);
+}
+
+/** Devuelve todas las filas al estado base del tipo. */
+function reiniciar(){
+  if (enPanel) return;
+  var base = cfg().base;
+  padron.forEach(function (a) { marcas[a.m] = { e: base, t: '' }; });
+  respaldar();
+  pintar(false);
+}
+
+function contar(){
+  var c = {};
+  Object.keys(marcas).forEach(function (m) {
+    c[marcas[m].e] = (c[marcas[m].e] || 0) + 1;
+  });
+  $('pildoras').innerHTML = ESTADOS.filter(function (e){ return c[e.k]; })
+    .map(function (e) {
+      return '<span class="pildora" style="background:' + e.c + '">' +
+             e.k + ' ' + c[e.k] + '</span>';
+    }).join('');
+}
+
+/* --- Informes de asistencia -------------------------------------------- */
+var inf = { datos: null, periodo: 'todo', discreto: true, sel: null, abierto: false };
+
+function abrirInforme(){
+  if (inf.abierto) { cerrarInforme(); return; }
+  inf.abierto = true; inf.sel = null;
+  ['campos','lista','candado','panel'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('avisos').innerHTML = '';
+  ['guardar','todos','borrar','tutorias','diario','aio','revisar'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('pildoras').style.display = 'none';
+  $('informe').textContent = 'Pase de lista';
+  $('h1').textContent = 'Informe';
+  $('informe-vista').style.display = '';
+  pedirInforme();
+}
+
+function cerrarInforme(){
+  inf.abierto = false;
+  $('informe-vista').style.display = 'none';
+  $('informe').textContent = 'Informe';
+  $('h1').textContent = tituloGrupo();
+  $('pildoras').style.display = 'contents';
+  $('campos').style.display = 'flex';
+  $('lista').style.display = '';
+  ['guardar','tutorias'].forEach(function (id){ $(id).style.display = ''; });
+  cargar();
+}
+
+function pedirInforme(){
+  $('informe-vista').innerHTML = '<div class="chica">Calculando\u2026</div>';
+  google.script.run.withSuccessHandler(function (d){
+    inf.datos = d; pintarInforme();
+  }).withFailureHandler(function (e){
+    $('informe-vista').innerHTML = '<div class="aviso mal">No se pudo calcular el informe: ' +
+      esc(e && e.message ? e.message : e) + '</div>';
+  }).api_informe($('grupo').value, desdeDe(inf.periodo, $('fecha').value || ''));
+}
+
+function controlesInforme(){
+  return '<div class="ctl">' +
+    '<button data-p="todo" class="' + (inf.periodo === 'todo' ? 'on' : '') + '">Todo el semestre</button>' +
+    '<button data-p="4s" class="' + (inf.periodo === '4s' ? 'on' : '') + '">\u00daltimas 4 semanas</button>' +
+    '<button data-d="1" class="' + (inf.discreto ? '' : 'on') + '">' +
+      (inf.discreto ? 'Mostrar nombres' : 'Ocultar nombres') + '</button></div>';
+}
+
+function atarControles(){
+  Array.prototype.forEach.call($('informe-vista').querySelectorAll('.ctl button'), function (b){
+    b.addEventListener('click', function (){
+      if (b.dataset.p) { if (inf.periodo !== b.dataset.p) { inf.periodo = b.dataset.p; pedirInforme(); } return; }
+      inf.discreto = !inf.discreto; pintarInforme();
+    });
+  });
+}
+
+function pintarInforme(){
+  var d = inf.datos; if (!d) return;
+  if (inf.sel) { pintarAlumno(d.alumnos.filter(function (a){ return a.m === inf.sel; })[0]); return; }
+  var r = d.resumen, nombreTipo = d.tutoria ? 'sesiones de tutor\u00eda' : 'clases';
+  var orden = d.alumnos.slice().sort(function (a, b){
+    var pa = a.pct === null ? 101 : a.pct, pb = b.pct === null ? 101 : b.pct;
+    return (pa - pb) || (b.racha - a.racha) || (a.k - b.k);
+  });
+  var h = controlesInforme();
+  h += '<div class="tiles">' +
+    '<div class="tile"><div class="v">' + r.clases + '</div><div class="l">' + nombreTipo + '</div></div>' +
+    '<div class="tile' + (r.promedio !== null && r.promedio < r.umbral ? ' mal' : '') + '"><div class="v">' +
+      (r.promedio === null ? '\u2014' : r.promedio + '%') + '</div><div class="l">asistencia promedio</div></div>' +
+    '<div class="tile' + (r.alerta ? ' mal' : '') + '"><div class="v">' + r.alerta +
+      '</div><div class="l">en alerta</div></div></div>';
+  h += '<h2>Asistencia por ' + (d.tutoria ? 'sesi\u00f3n' : 'clase') + '</h2>';
+  h += d.sesiones.length ? lineaSVG(d.sesiones, r.umbral) +
+    '<div class="chica">La l\u00ednea roja punteada es el ' + r.umbral + '%.</div>'
+    : '<div class="chica">Todav\u00eda no hay ' + nombreTipo + ' en este periodo.</div>';
+  h += '<h2>Estudiantes, de menor a mayor asistencia</h2>';
+  h += orden.map(function (a){
+    var w = a.pct === null ? 0 : a.pct;
+    return '<button class="rk" data-m="' + esc(a.m) + '"><span class="who">' +
+      esc(etiquetaAlumno(a, inf.discreto)) + (a.alerta ? '<span class="alerta">alerta</span>' : '') +
+      '</span><span class="trk"><i class="' + (a.alerta ? 'mal' : '') + '" style="width:' + w +
+      '%"></i><b style="left:' + r.umbral + '%"></b></span><span class="pc">' +
+      (a.pct === null ? '\u2014' : a.pct + '%') + '</span></button>';
+  }).join('');
+  h += '<div class="chica">Alerta: menos de ' + r.umbral + '% o ' + r.racha +
+    ' ausencias seguidas. Toca a un estudiante para ver su detalle.</div>';
+  if (!d.tutoria) {
+    h += '<h2>Asesor\u00edas</h2>';
+    h += d.asesorias.length ? '<table class="ase">' + d.asesorias.map(function (s){
+      if (s.futura)
+        return '<tr><td>' + ddmm(s.f) + '</td><td>' + s.convocados + ' convocado' +
+          (s.convocados === 1 ? '' : 's') + '</td><td><span class="chica">por venir</span></td></tr>';
+      return '<tr><td>' + ddmm(s.f) + '</td><td>' + (s.convocados ? s.llegaron + ' de ' + s.convocados +
+        ' convocados' : 'sin convocados') + '</td><td>' + (s.libres ? '+' + s.libres + ' por su cuenta' :
+        (s.lista ? '' : '<span class="chica">sin lista</span>')) + '</td></tr>';
+    }).join('') + '</table>' : '<div class="chica">Sin asesor\u00edas en este periodo.</div>';
+  }
+  h += '<div class="chica" style="margin-top:14px">Informe de consulta: cuenta todas las ' + nombreTipo +
+    ' capturadas en el tel\u00e9fono. El oficial, con los d\u00edas at\u00edpicos fuera, es el de sIAef.</div>';
+  $('informe-vista').innerHTML = h;
+  atarControles();
+  Array.prototype.forEach.call($('informe-vista').querySelectorAll('.rk'), function (b){
+    b.addEventListener('click', function (){ inf.sel = b.dataset.m; pintarInforme(); window.scrollTo(0, 0); });
+  });
+}
+
+function pintarAlumno(a){
+  var d = inf.datos;
+  if (!a) { inf.sel = null; pintarInforme(); return; }
+  var h = '<div class="ctl"><button id="infvolver">&larr; Todo el grupo</button></div>';
+  h += '<div style="font-weight:700;font-size:1rem;margin-bottom:8px">' + esc(etiquetaAlumno(a, inf.discreto)) +
+    (a.alerta ? '<span class="alerta">alerta</span>' : '') + '</div>';
+  h += '<div class="tiles">' +
+    '<div class="tile' + (a.pct !== null && a.pct < d.resumen.umbral ? ' mal' : '') + '"><div class="v">' +
+      (a.pct === null ? '\u2014' : a.pct + '%') + '</div><div class="l">asistencia</div></div>' +
+    '<div class="tile"><div class="v">' + a.P +
+      (a.R ? '<span style="font-size:.8rem;color:#9a5b00"> +' + a.R + 'R</span>' : '') +
+      '</div><div class="l">' + (a.R ? 'presente (+ retardos)' : 'presente') + '</div></div>' +
+    '<div class="tile' + (a.racha >= d.resumen.racha ? ' mal' : '') + '"><div class="v">' + a.racha +
+      '</div><div class="l">ausencias seguidas</div></div></div>';
+  h += '<div class="chica" style="margin-top:6px">Justificadas: ' + a.J + ' \u00b7 Faltas: ' + a.F + '</div>';
+  h += '<h2>' + (d.tutoria ? 'Sesi\u00f3n' : 'Clase') + ' por ' + (d.tutoria ? 'sesi\u00f3n' : 'clase') + '</h2>';
+  h += a.tira.length ? tiraSVG(a.tira, d.sesiones) +
+    '<div class="ley"><span style="--c:#1e6b3a">Presente</span><span style="--c:#9a5b00">Retardo</span>' +
+    '<span style="--c:#2c4a6e">Justificada</span><span style="--c:#a1281f">Falta</span>' +
+    '<span style="--c:#fff;outline:0">\u25cb sin marca</span></div>'
+    : '<div class="chica">Sin registros en este periodo.</div>';
+  if (!d.tutoria) {
+    h += '<h2>Asesor\u00edas</h2>';
+    h += a.ase.length ? '<table class="ase">' + a.ase.map(function (x){
+      return '<tr><td>' + ddmm(x.f) + '</td><td>' + (x.convocado ? 'convocado' : '\u2014') +
+        '</td><td>' + esc(x.r) + '</td></tr>';
+    }).join('') + '</table>' : '<div class="chica">Sin asesor\u00edas en este periodo.</div>';
+  }
+  $('informe-vista').innerHTML = h;
+  $('infvolver').addEventListener('click', function (){ inf.sel = null; pintarInforme(); });
+}
+
+/* --- Armado de tutorias ------------------------------------------------ */
+function abrirPanel(){
+  if (enPanel) { cerrarPanel(); return; }
+  enPanel = true;
+  panelDesdePortada = enPortada;   /* cerrar devuelve a donde se estaba */
+  $('cabeza').style.display = '';
+  $('portada').style.display = 'none';
+  $('candado').style.display = 'none';
+  manuales = [];
+  $('h1').textContent = 'Tutorias';
+  $('campos').style.display = 'none';
+  $('pildoras').style.display = 'none';
+  $('lista').style.display = 'none';
+  $('avisos').innerHTML = '';
+  $('todos').style.display = 'none';
+  $('borrar').style.display = 'none';
+  $('diario').style.display = 'none';
+  $('tutorias').textContent = 'Cerrar';
+  $('panel').style.display = '';
+  $('panel').innerHTML = '<div class="panel">Cargando candidatos…</div>';
+  // El pie tiene que estar VISIBLE: irPortada() lo esconde, y sin esto armar
+  // una tutoria desde la portada no se podia guardar porque no habia boton.
+  $('guardar').style.display = '';
+  $('guardar').textContent = 'Guardar tutoria';
+  $('guardar').disabled = false;
+  google.script.run.withSuccessHandler(function (c) {
+    candidatos = c;
+    pintarPanel();
+  }).withFailureHandler(falla).api_candidatos();
+}
+
+function cerrarPanel(){
+  enPanel = false;
+  $('pildoras').style.display = 'contents';
+  $('tutorias').textContent = 'Tutorias';
+  $('panel').style.display = 'none';
+  $('panel').innerHTML = '';
+  if (panelDesdePortada) { irPortada(); return; }
+  $('h1').textContent = tituloGrupo();
+  $('campos').style.display = '';
+  $('lista').style.display = '';
+  cargar();
+}
+
+function pintarPanel(){
+  var tut = grupos.filter(function (g){ return g.tut; });
+  var opts = '<option value="">(nueva tutoria)</option>' +
+    tut.map(function (g){ return '<option value="' + esc(g.g) + '">' +
+      esc(g.g) + '</option>'; }).join('');
+
+  $('panel').innerHTML =
+    '<div class="panel">' +
+    '<div class="campos">' +
+      '<label>Tutoria<select id="tsel">' + opts + '</select></label>' +
+      '<label>Nombre<input type="text" id="tnom" placeholder="Tutoria A">' +
+      '</label>' +
+    '</div>' +
+    '<div class="aviso">Elige de tus grupos a quienes forman la tutoria. ' +
+    'Si alguien no esta en ninguno, agregalo abajo con su matricula.' +
+    '<br><b>Al guardar</b>, la tutor\u00eda aparece en la portada como un ' +
+    'grupo m\u00e1s: se entra ah\u00ed y se pasa lista igual, con el tipo fijo ' +
+    'en Tutor\u00eda.</div>' +
+    '<h2>Agregar a alguien que no esta en tus grupos</h2>' +
+    '<div class="manual">' +
+      '<label>Matricula<input type="text" id="xmat" inputmode="numeric">' +
+      '</label>' +
+      '<label>Nombre<input type="text" id="xnom"></label>' +
+      '<button id="xadd">Agregar</button>' +
+    '</div>' +
+    '<h2>Integrantes</h2><div id="cands"></div>' +
+    '<div style="margin-top:14px">' +
+      '<button class="mini peligro" id="tdel">Quitar esta tutoria</button>' +
+    '</div></div>';
+
+  $('tsel').addEventListener('change', cargarTutoria);
+  $('xadd').addEventListener('click', agregarManual);
+  $('tdel').addEventListener('click', quitarTutoria);
+  pintarCandidatos({});
+}
+
+/** Dibuja la lista de candidatos, marcando los que ya son integrantes. */
+function pintarCandidatos(sel){
+  var todos = candidatos.concat(manuales);
+  $('cands').innerHTML = todos.map(function (a) {
+    return '<label class="cand"><input type="checkbox" data-m="' + esc(a.m) +
+      '" data-n="' + esc(a.n) + '" data-g="' + esc(a.g) + '"' +
+      (sel[a.m] ? ' checked' : '') + '>' +
+      '<span class="g">' + esc(a.g) + '</span>' +
+      '<span class="quien"><span class="nom">' + esc(a.n) + '</span>' +
+      '<span class="mat"> ' + esc(a.m) + '</span></span></label>';
+  }).join('');
+}
+
+function cargarTutoria(){
+  var g = $('tsel').value;
+  if (!g) { $('tnom').value = ''; pintarCandidatos({}); return; }
+  $('tnom').value = g;
+  google.script.run.withSuccessHandler(function (miembros) {
+    var sel = {};
+    manuales = [];
+    miembros.forEach(function (a) {
+      sel[a.m] = true;
+      // Un integrante que no esta en ningun grupo de clase no aparece entre
+      // los candidatos: se agrega a la lista para poder desmarcarlo.
+      if (!candidatos.filter(function (c){ return c.m === a.m; }).length)
+        manuales.push({ g: a.p || 'externo', m: a.m, n: a.n });
+    });
+    pintarCandidatos(sel);
+  }).withFailureHandler(falla).api_padron(g);
+}
+
+function agregarManual(){
+  var m = String($('xmat').value || '').replace(/[^0-9]/g, '');
+  var n = String($('xnom').value || '').trim();
+  if (!/^[0-9]{6,14}$/.test(m)) {
+    $('avisos').innerHTML = '<div class="aviso mal">Esa matricula no parece ' +
+      'valida. Deben ser digitos, como las de tus grupos.</div>';
+    window.scrollTo(0, 0); return;
+  }
+  var sel = {};
+  Array.prototype.forEach.call($('cands').querySelectorAll('input'),
+    function (i){ if (i.checked) sel[i.dataset.m] = true; });
+  if (!candidatos.filter(function (c){ return c.m === m; }).length &&
+      !manuales.filter(function (c){ return c.m === m; }).length)
+    manuales.push({ g: 'externo', m: m, n: n || m });
+  sel[m] = true;
+  $('xmat').value = ''; $('xnom').value = '';
+  $('avisos').innerHTML = '';
+  pintarCandidatos(sel);
+}
+
+function guardarTutoria(){
+  var nombre = String($('tnom').value || '').trim();
+  if (!nombre) {
+    $('avisos').innerHTML = '<div class="aviso mal">Ponle nombre a la ' +
+      'tutoria.</div>'; window.scrollTo(0,0); return;
+  }
+  var miembros = [];
+  Array.prototype.forEach.call($('cands').querySelectorAll('input'),
+    function (i) {
+      if (i.checked) miembros.push({ m: i.dataset.m, n: i.dataset.n,
+                                     p: i.dataset.g });
+    });
+  if (!miembros.length) {
+    $('avisos').innerHTML = '<div class="aviso mal">Una tutoria sin ' +
+      'integrantes no se guarda.</div>'; window.scrollTo(0,0); return;
+  }
+  $('guardar').disabled = true;
+  google.script.run.withSuccessHandler(function (r) {
+    $('guardar').disabled = false;
+    $('avisos').innerHTML = '<div class="aviso ' + (r.ok ? 'bien' : 'mal') +
+      '">' + esc(r.mensaje) + '</div>';
+    if (r.ok) refrescarGrupos(nombre);
+    window.scrollTo(0, 0);
+  }).withFailureHandler(falla).api_tutoria_guardar(nombre, miembros);
+}
+
+function quitarTutoria(){
+  var g = $('tsel').value;
+  if (!g) { $('avisos').innerHTML = '<div class="aviso mal">Elige primero ' +
+    'una tutoria existente.</div>'; window.scrollTo(0,0); return; }
+  if (!window.confirm('Quitar la tutoria ' + g + ' del padron.\n\n' +
+      'Su asistencia ya registrada NO se borra.')) return;
+  google.script.run.withSuccessHandler(function (r) {
+    $('avisos').innerHTML = '<div class="aviso ' + (r.ok ? 'bien' : 'mal') +
+      '">' + esc(r.mensaje) + '</div>';
+    if (r.ok) refrescarGrupos(null);
+    window.scrollTo(0, 0);
+  }).withFailureHandler(falla).api_tutoria_borrar(g);
+}
+
+/** Vuelve a pedir la lista de grupos tras cambiar una tutoria. */
+function refrescarGrupos(seleccionar){
+  google.script.run.withSuccessHandler(function (ini) {
+    grupos = ini.grupos;
+    llenarGrupos();
+    if (seleccionar) $('grupo').value = seleccionar;
+    if (enPanel) pintarPanel();
+  }).withFailureHandler(falla).api_inicio();
+}
+
+/* --- Guardar ----------------------------------------------------------- */
+function alGuardar(){
+  if (enPanel) { guardarTutoria(); return; }
+  if (dia.abierto) { guardarDiario(); return; }
+  if (aio.abierto) { guardarAio(); return; }
+  if (rev.abierto) { guardarRev(); return; }
+  guardar();
+}
+
+/** Cuantas filas estan en Presente o Retardo. */
+function enAula(){
+  return padron.filter(function (a) {
+    var e = marcas[a.m] ? marcas[a.m].e : '';
+    return e === 'Presente' || e === 'Retardo';
+  }).length;
+}
+
+function guardar(){
+  if (cfg().base === 'Falta' && padron.length && enAula() === 0 &&
+      !window.confirm('Nadie est\u00e1 marcado como presente.\n\n' +
+                      '\u00bfGuardar a los ' + padron.length + ' como FALTA?'))
+    return;
+  $('guardar').disabled = true;
+  $('guardar').textContent = 'Guardando…';
+  respaldar();
+  google.script.run.withSuccessHandler(function (r) {
+    $('guardar').disabled = false;
+    if (r.ok) {
+      olvidar();
+      previa = true;
+      $('borrar').style.display = '';
+      $('guardar').textContent = 'Corregir la sesion guardada';
+      $('avisos').innerHTML = '<div class="aviso bien">' + esc(r.mensaje) +
+                              '</div>';
+      // V13: en una clase, lo siguiente es decir que se vio.
+      if ($('tipo').value === 'Clase') abrirDiario('Pase de lista guardado. Ahora, \u00bfqu\u00e9 se vio hoy?');
+    } else {
+      $('guardar').textContent = 'Reintentar';
+      $('avisos').innerHTML = '<div class="aviso mal">' + esc(r.mensaje) +
+        ' Lo que marcaste sigue guardado en este telefono.</div>';
+    }
+    window.scrollTo(0, 0);
+  }).withFailureHandler(function (e) {
+    $('guardar').disabled = false;
+    $('guardar').textContent = 'Reintentar';
+    $('avisos').innerHTML = '<div class="aviso mal">No se pudo enviar: ' +
+      esc(e && e.message ? e.message : e) + '. <b>Lo que marcaste sigue ' +
+      'guardado en este telefono</b> y se reenvia al volver a pulsar.</div>';
+    window.scrollTo(0, 0);
+  }).api_guardar({
+    fecha: $('fecha').value, tipo: $('tipo').value, grupo: $('grupo').value,
+    marcas: padron.map(function (a) {
+      return { m: a.m, n: a.n, e: marcas[a.m].e, t: marcas[a.m].t || '' };
+    })
+  });
+}
+
+/* --- Borrar ------------------------------------------------------------ */
+function borrarSesion(){
+  var c = cfg();
+  if (!window.confirm(
+        'Borrar de la hoja la sesion completa de ' + $('fecha').value +
+        ' (' + c.corto + ', grupo ' + $('grupo').value + ').\n\n' +
+        'No se puede deshacer. Si ya estaba en sIAef, se borra alla al abrir la app.'))
+    return;
+  $('borrar').disabled = true;
+  google.script.run.withSuccessHandler(function (r) {
+    $('borrar').disabled = false;
+    olvidar();
+    $('avisos').innerHTML = '<div class="aviso ' + (r.ok ? 'bien' : 'mal') +
+      '">' + esc(r.mensaje) + '</div>';
+    if (r.ok) cargar();
+    window.scrollTo(0, 0);
+  }).withFailureHandler(function (e) {
+    $('borrar').disabled = false;
+    $('avisos').innerHTML = '<div class="aviso mal">No se pudo borrar: ' +
+      esc(e && e.message ? e.message : e) + '</div>';
+  }).api_borrar_sesion($('fecha').value, $('tipo').value, $('grupo').value);
+}
+
+/* --- Anotaciones del aula (V14) ---------------------------------------- */
+function cargarAnotaciones(f, g){
+  google.script.run.withSuccessHandler(function (r){
+    if ($('fecha').value !== f || $('grupo').value !== g) return;   // ya se cambio de sesion
+    anot.por = r.porAlumno || {}; anot.etiquetas = r.etiquetas || []; anot.contenidos = r.contenidos || [];
+    if (!dia.abierto && !inf.abierto && !enPanel && !enPortada) pintar(ultimoPend);
+  }).withFailureHandler(function (){ /* sin anotaciones: el pase de lista sigue igual */ })
+    .api_anotaciones(f, g);
+}
+
+function botonAnot(a, trab){
+  var n = (anot.por[a.m] || []).length;
+  return '<button class="an" data-a="' + esc(a.m) + '" title="Anotación"' + (trab ? ' disabled' : '') + '>✎' +
+    (n ? '<b>' + n + '</b>' : '') + '</button>';
+}
+
+function editorAnot(a){
+  var b = anot.b, lista = anot.por[a.m] || [];
+  var chips = anot.etiquetas.map(function (e){
+    return '<button data-et="' + esc(e) + '" class="' + (b.e === e ? 'on' : '') + '">' + esc(e) + '</button>';
+  }).join('');
+  var conOpc = anot.contenidos.length && (b.e === 'Dificultad' || b.e === 'Logro' || b.e === 'Participó');
+  return '<div class="anedit"><div class="chips">' + chips + '</div>' +
+    (conOpc ? '<select id="ancont"><option value="">(contenido, opcional)</option>' +
+      anot.contenidos.map(function (k){ return '<option value="' + esc(k.c) + '"' + (b.c === k.c ? ' selected' : '') + '>' +
+        esc(k.c + ' · ' + k.d) + '</option>'; }).join('') + '</select>' : '') +
+    '<textarea id="antxt" placeholder="Nota breve (opcional, salvo en Otra)" style="margin-top:6px">' + esc(b.t) + '</textarea>' +
+    (anot.msg ? '<div class="chica" style="color:#a1281f">' + esc(anot.msg) + '</div>' : '') +
+    '<div class="fila2"><button class="no" id="anno">Cancelar</button><button class="ok" id="anok">Guardar anotación</button></div>' +
+    (lista.length ? '<ul>' + lista.map(function (x){
+      return '<li><span><b>' + esc(x.e) + '</b>' + (x.c ? ' · ' + esc(x.c) : '') + (x.t ? ': ' + esc(x.t) : '') + '</span>' +
+        '<button data-del="' + esc(x.id) + '" title="Borrar">×</button></li>';
+    }).join('') + '</ul>' : '') + '</div>';
+}
+
+function atarAnotaciones(){
+  Array.prototype.forEach.call($('lista').querySelectorAll('.an'), function (b){
+    b.addEventListener('click', function (){
+      var m = b.dataset.a;
+      anot.abierta = anot.abierta === m ? null : m; anot.b = { e: '', c: '', t: '' }; anot.msg = '';
+      pintar(false);
+    });
+  });
+  var ed = $('lista').querySelector('.anedit'); if (!ed) return;
+  Array.prototype.forEach.call(ed.querySelectorAll('[data-et]'), function (c){
+    c.addEventListener('click', function (){ anot.b.e = c.dataset.et; anot.msg = ''; pintar(false); });
+  });
+  if ($('ancont')) $('ancont').addEventListener('change', function (){ anot.b.c = $('ancont').value; });
+  $('antxt').addEventListener('input', function (){ anot.b.t = $('antxt').value; });
+  $('anno').addEventListener('click', function (){ anot.abierta = null; pintar(false); });
+  $('anok').addEventListener('click', guardarAnotacion);
+  Array.prototype.forEach.call(ed.querySelectorAll('[data-del]'), function (x){
+    x.addEventListener('click', function (){
+      var id = x.dataset.del, m = anot.abierta;
+      google.script.run.withSuccessHandler(function (r){
+        if (r.ok) anot.por[m] = (anot.por[m] || []).filter(function (z){ return z.id !== id; });
+        anot.msg = r.ok ? '' : r.mensaje; pintar(false);
+      }).withFailureHandler(function (e){ anot.msg = 'No se pudo borrar: ' + (e && e.message ? e.message : e); pintar(false); })
+        .api_borrar_anotacion(id);
+    });
+  });
+}
+
+function guardarAnotacion(){
+  var m = anot.abierta, b = anot.b;
+  if (!b.e) { anot.msg = 'Elige de qué trata.'; pintar(false); return; }
+  var a = padron.filter(function (z){ return z.m === m; })[0] || { m: m, n: '' };
+  $('anok').disabled = true; $('anok').textContent = 'Guardando…';
+  google.script.run.withSuccessHandler(function (r){
+    if (r.ok) {
+      (anot.por[m] = anot.por[m] || []).push({ id: r.id, e: b.e, c: b.c, t: b.t });
+      anot.abierta = null; anot.b = { e: '', c: '', t: '' }; anot.msg = '';
+    } else anot.msg = r.mensaje;
+    pintar(false);
+  }).withFailureHandler(function (e){
+    anot.msg = 'No se pudo guardar: ' + (e && e.message ? e.message : e) + '. Tu nota sigue aquí.';
+    pintar(false);
+  }).api_anotar({ fecha: $('fecha').value, tipo: $('tipo').value, grupo: $('grupo').value,
+                  m: m, n: a.n, e: b.e, c: b.c, t: b.t });
+}
+
+/* --- Diario de clase (V13) --------------------------------------------- */
+var dia = { abierto: false, datos: null, m: {}, sinAvance: false, nota: '' };
+var DIA_EST = [{k:'t', L:'T', n:'Terminado', c:'#1e6b3a'}, {k:'a', L:'A', n:'Avanzó', c:'#9a5b00'},
+               {k:'i', L:'I', n:'Se inició', c:'#2c4a6e'}];
+
+function claveDiario(){
+  return 'siaef-diario|' + $('grupo').value + '|' + $('fecha').value + '|' + $('tipo').value;
+}
+function respaldarDiario(){
+  try { localStorage.setItem(claveDiario(), JSON.stringify({ m: dia.m, s: dia.sinAvance, n: dia.nota })); } catch(e){}
+}
+function recuperarDiario(){
+  try { var v = localStorage.getItem(claveDiario()); return v ? JSON.parse(v) : null; } catch(e){ return null; }
+}
+function olvidarDiario(){ try { localStorage.removeItem(claveDiario()); } catch(e){} }
+
+function abrirDiario(msg){
+  dia.abierto = true;
+  ['lista','candado','panel','informe-vista'].forEach(function (id){ $(id).style.display = 'none'; });
+  ['todos','borrar','tutorias','informe'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('diario').textContent = 'Pase de lista';
+  $('h1').textContent = 'Qué se vio';
+  $('diario-vista').style.display = '';
+  $('diario-vista').innerHTML = '<div class="chica">Cargando el temario…</div>';
+  $('avisos').innerHTML = msg ? '<div class="aviso bien">' + esc(msg) + '</div>' : '';
+  $('guardar').style.display = ''; $('guardar').disabled = true; $('guardar').textContent = 'Cargando…';
+  google.script.run.withSuccessHandler(function (d){
+    dia.datos = d; dia.m = {}; dia.sinAvance = !!d.sinAvance; dia.nota = d.nota || '';
+    Object.keys(d.sesion || {}).forEach(function (c){ dia.m[c] = d.sesion[c].e; });
+    var guardada = Object.keys(dia.m).length > 0 || dia.sinAvance;
+    // Lo que sigue se propone como "Avanzo" solo si la sesion aun no tiene nada.
+    if (!guardada && d.siguiente) dia.m[d.siguiente] = 'a';
+    var loc = recuperarDiario();
+    if (loc) { dia.m = loc.m || {}; dia.sinAvance = !!loc.s; dia.nota = loc.n || ''; }
+    dia.guardada = guardada; dia.pendiente = !!loc;
+    pintarDiario();
+  }).withFailureHandler(function (e){
+    $('diario-vista').innerHTML = '<div class="aviso mal">No se pudo leer el temario: ' +
+      esc(e && e.message ? e.message : e) + '</div>';
+    $('guardar').textContent = 'Guardar lo que se vio'; $('guardar').disabled = true;
+  }).api_diario($('fecha').value, $('tipo').value, $('grupo').value);
+}
+
+function cerrarDiarioVista(){
+  dia.abierto = false;
+  $('diario-vista').style.display = 'none';
+  $('diario').textContent = 'Qué se vio';
+  $('h1').textContent = tituloGrupo();
+  $('lista').style.display = '';
+  ['tutorias','informe'].forEach(function (id){ $(id).style.display = ''; });
+}
+function cerrarDiario(){ cerrarDiarioVista(); cargar(); }
+
+function pintarDiario(){
+  var d = dia.datos, h = '';
+  var cont = d.contenidos || [];
+  if (dia.pendiente)
+    h += '<div class="aviso mal">Hay marcas del diario que <b>no se llegaron a enviar</b>. ' +
+         'Están cargadas abajo: pulsa guardar cuando tengas señal.</div>';
+  else if (dia.guardada)
+    h += '<div class="aviso">El diario de esta clase <b>ya estaba guardado</b>; guardar lo reemplaza.</div>';
+  if (!cont.length)
+    h += '<div class="aviso mal">sIAef todavía no publica el temario de este grupo. En sIAef: ' +
+         '<b>Clase de hoy → Qué se vio y cierre → Publicar el temario en el teléfono</b>. Mientras, puedes guardar ' +
+         '«sin avance» con una nota.</div>';
+  var fila = function (k){
+    var on = dia.m[k.c] || '';
+    var chips = (k.c === d.siguiente ? '<span class="chip sigue">sigue</span>' : '') +
+      (k.prev === 'p' ? '<span class="chip curso">en curso</span>' : '') +
+      (k.prev === 't' ? '<span class="chip">✓ terminado</span>' : '') +
+      (k.x ? '<span class="chip ex">examen ' + esc(k.x) + '</span>' : '');
+    var bts = DIA_EST.map(function (e){
+      var sel = on === e.k;
+      return '<button class="db' + (sel ? ' on' : '') + '"' + (sel ? ' style="background:' + e.c + '"' : '') +
+        (dia.sinAvance ? ' disabled' : '') + ' data-c="' + esc(k.c) + '" data-e="' + e.k + '" title="' + e.n + '">' +
+        e.L + '</button>';
+    }).join('');
+    return '<div class="dfila' + (k.prev === 't' && !on ? ' hecho' : '') + '"><div class="dn">' + esc(k.d) + chips +
+      '</div><div class="dc">' + esc(k.c) + '</div><div class="dbots">' + bts + '</div></div>';
+  };
+  var abiertos = cont.filter(function (k){ return k.prev !== 't' || dia.m[k.c]; });
+  var hechos = cont.filter(function (k){ return k.prev === 't' && !dia.m[k.c]; });
+  var u = null;
+  abiertos.forEach(function (k){
+    if (k.u !== u) { u = k.u; h += '<h2>' + esc(u || 'Sin unidad') + '</h2>'; }
+    h += fila(k);
+  });
+  if (hechos.length)
+    h += '<details style="margin-top:12px"><summary class="chica">Ya terminados (' + hechos.length +
+         '): toca uno si se retomó</summary>' + hechos.map(fila).join('') + '</details>';
+  h += '<label class="sinav"><input type="checkbox" id="dsin"' + (dia.sinAvance ? ' checked' : '') +
+       '> Sin avance de temario (examen, evento, repaso…)</label>';
+  h += '<textarea id="dnota" placeholder="Nota: qué faltó, o por qué no hubo avance">' +
+       esc(dia.nota) + '</textarea>';
+  h += '<div class="chica" style="margin-top:8px">T = se terminó · A = avanzó y sigue la próxima ' +
+       '· I = solo se inició. Toca otra vez para quitar.</div>';
+  $('diario-vista').innerHTML = h;
+  Array.prototype.forEach.call($('diario-vista').querySelectorAll('.db'), function (b){
+    b.addEventListener('click', function (){
+      var c = b.dataset.c, e = b.dataset.e;
+      if (dia.m[c] === e) delete dia.m[c]; else dia.m[c] = e;
+      respaldarDiario(); pintarDiario();
+    });
+  });
+  $('dsin').addEventListener('change', function (){ dia.sinAvance = $('dsin').checked; respaldarDiario(); pintarDiario(); });
+  $('dnota').addEventListener('input', function (){ dia.nota = $('dnota').value; respaldarDiario(); });
+  var n = Object.keys(dia.m).length;
+  $('guardar').disabled = false;
+  $('guardar').textContent = dia.sinAvance ? 'Guardar: sin avance de temario'
+    : (n ? 'Guardar lo que se vio (' + n + ')' : 'Marca lo que se vio');
+  var cuenta = {};
+  Object.keys(dia.m).forEach(function (c){ cuenta[dia.m[c]] = (cuenta[dia.m[c]] || 0) + 1; });
+  $('pildoras').innerHTML = DIA_EST.filter(function (e){ return cuenta[e.k]; }).map(function (e){
+    return '<span class="pildora" style="background:' + e.c + '">' + e.n + ' ' + cuenta[e.k] + '</span>';
+  }).join('');
+}
+
+function guardarDiario(){
+  var d = dia.datos || { contenidos: [] };
+  var desc = {};
+  (d.contenidos || []).forEach(function (k){ desc[k.c] = k.d; });
+  var items = dia.sinAvance ? [] : Object.keys(dia.m).map(function (c){ return { c: c, d: desc[c] || '', e: dia.m[c] }; });
+  if (!items.length && !dia.sinAvance) {
+    $('avisos').innerHTML = '<div class="aviso mal">Marca al menos un contenido, o «sin avance de temario».</div>';
+    window.scrollTo(0, 0); return;
+  }
+  respaldarDiario();
+  $('guardar').disabled = true; $('guardar').textContent = 'Guardando…';
+  google.script.run.withSuccessHandler(function (r){
+    $('guardar').disabled = false;
+    if (r.ok) { olvidarDiario(); dia.guardada = true; dia.pendiente = false; }
+    $('avisos').innerHTML = '<div class="aviso ' + (r.ok ? 'bien' : 'mal') + '">' + esc(r.mensaje) +
+      (r.ok ? '' : ' Lo que marcaste sigue guardado en este teléfono.') + '</div>';
+    pintarDiario();
+    window.scrollTo(0, 0);
+  }).withFailureHandler(function (e){
+    $('guardar').disabled = false; $('guardar').textContent = 'Reintentar';
+    $('avisos').innerHTML = '<div class="aviso mal">No se pudo enviar: ' + esc(e && e.message ? e.message : e) +
+      '. <b>Lo que marcaste sigue guardado en este teléfono</b>.</div>';
+    window.scrollTo(0, 0);
+  }).api_guardar_diario({ fecha: $('fecha').value, tipo: $('tipo').value, grupo: $('grupo').value,
+                          items: items, sinAvance: dia.sinAvance, nota: dia.nota });
+}
+
+/* --- Registro de sesion AIO (V15) --------------------------------------- */
+var aio = { abierto: false, datos: null, ficha: '', r: {}, guardada: false, pendiente: false };
+
+function claveAio(){ return 'siaef-aio|' + $('grupo').value + '|' + $('fecha').value + '|' + aio.ficha; }
+function respaldarAio(){ try { localStorage.setItem(claveAio(), JSON.stringify(aio.r)); } catch(e){} }
+function recuperarAio(){ try { var v = localStorage.getItem(claveAio()); return v ? JSON.parse(v) : null; } catch(e){ return null; } }
+function olvidarAio(){ try { localStorage.removeItem(claveAio()); } catch(e){} }
+
+function abrirAio(){
+  if (dia.abierto) cerrarDiarioVista();
+  aio.abierto = true;
+  ['lista','candado','panel','informe-vista'].forEach(function (id){ $(id).style.display = 'none'; });
+  ['todos','borrar','tutorias','informe','diario'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('pildoras').style.display = 'none';   /* V19: los conteos del pase de lista aqui confunden */
+  $('aio').textContent = 'Pase de lista';
+  $('h1').textContent = 'Registro AIO';
+  $('aio-vista').style.display = '';
+  $('aio-vista').innerHTML = '<div class="chica">Cargando las fichas…</div>';
+  $('avisos').innerHTML = '';
+  $('guardar').style.display = ''; $('guardar').disabled = true; $('guardar').textContent = 'Cargando…';
+  google.script.run.withSuccessHandler(function (d){
+    aio.datos = d;
+    if (!aio.ficha || !d.fichas.filter(function (f){ return f.f === aio.ficha; }).length)
+      aio.ficha = d.fichas.length ? d.fichas[0].f : '';
+    cargarFichaAio();
+  }).withFailureHandler(function (e){
+    $('aio-vista').innerHTML = '<div class="aviso mal">No se pudieron leer las fichas: ' +
+      esc(e && e.message ? e.message : e) + '</div>';
+    $('guardar').textContent = 'Guardar el registro'; $('guardar').disabled = true;
+  }).api_sesion_aio($('fecha').value, $('grupo').value);
+}
+
+function cargarFichaAio(){
+  var ya = (aio.datos.registros || {})[aio.ficha] || {};
+  aio.r = {};
+  Object.keys(ya).forEach(function (m){ aio.r[m] = { p: ya[m].p || '', n: ya[m].n || '' }; });
+  aio.guardada = Object.keys(aio.r).length > 0;
+  var loc = recuperarAio();
+  aio.pendiente = !!loc;
+  if (loc) aio.r = loc;
+  pintarAio();
+}
+
+function cerrarAioVista(){
+  aio.abierto = false;
+  $('aio-vista').style.display = 'none';
+  $('aio').textContent = 'Registro AIO';
+  $('h1').textContent = tituloGrupo();
+  $('lista').style.display = '';
+  ['tutorias','informe'].forEach(function (id){ $(id).style.display = ''; });
+  $('pildoras').style.display = 'contents';
+}
+function cerrarAio(){ cerrarAioVista(); cargar(); }
+
+function pintarAio(){
+  var d = aio.datos, h = '';
+  if (!d.fichas.length) {
+    $('aio-vista').innerHTML = '<div class="aviso mal">sIAef todavía no publica las fichas de este grupo. En sIAef: ' +
+      '<b>Clase de hoy → Qué se vio y cierre → Publicar el temario en el teléfono</b> (publica también las fichas de orientación).</div>';
+    $('guardar').disabled = true; $('guardar').textContent = 'Sin fichas'; return;
+  }
+  var f = d.fichas.filter(function (x){ return x.f === aio.ficha; })[0] || d.fichas[0];
+  h += '<label class="chica">Ficha<select id="aficha">' + d.fichas.map(function (x){
+    return '<option value="' + esc(x.f) + '"' + (x.f === f.f ? ' selected' : '') + '>' + esc(x.inv + ' · ' + x.tema) + '</option>';
+  }).join('') + '</select></label>';
+  if (aio.pendiente)
+    h += '<div class="aviso mal">Hay registros que <b>no se llegaron a enviar</b>. Están cargados abajo.</div>';
+  else if (aio.guardada)
+    h += '<div class="aviso">Esta ficha ya tenía registro hoy; guardar lo reemplaza.</div>';
+  var opPaso = '<option value="">paso: sin localizar</option>' + f.pasos.map(function (p){
+    var t = p.t.length > 40 ? p.t.slice(0, 39) + '…' : p.t;
+    return '<option value="' + p.n + '">' + p.n + '. ' + esc(t) + '</option>';
+  }).join('');
+  var enAulaM = {};
+  padron.forEach(function (a){ var e = marcas[a.m] ? marcas[a.m].e : ''; if (e === 'Presente' || e === 'Retardo') enAulaM[a.m] = true; });
+  var fila = function (a){
+    var r = aio.r[a.m] || { p: '', n: '' };
+    var sel = opPaso.replace('value="' + r.p + '"', 'value="' + r.p + '" selected');
+    return '<div class="afila"><div class="an2">' + esc(a.n) + '</div>' +
+      '<select data-m="' + esc(a.m) + '" class="apaso">' + sel + '</select>' +
+      '<div class="nbots">' + d.niveles.map(function (nv){
+        return '<button class="nb' + (r.n === nv ? ' on' : '') + '" data-m="' + esc(a.m) + '" data-n="' + nv + '">' + nv + '</button>';
+      }).join('') + '</div></div>';
+  };
+  var dentro = padron.filter(function (a){ return enAulaM[a.m]; });
+  var fuera = padron.filter(function (a){ return !enAulaM[a.m]; });
+  h += (dentro.length ? dentro : padron).map(fila).join('');
+  if (dentro.length && fuera.length)
+    h += '<details style="margin-top:10px"><summary class="chica">No están marcados en el aula (' + fuera.length + ')</summary>' +
+         fuera.map(fila).join('') + '</details>';
+  h += '<div class="chica" style="margin-top:8px">El nivel de ayuda no es calificación. Deja vacío a quien no observaste; ' +
+       'toca otra vez un nivel para quitarlo.</div>';
+  $('aio-vista').innerHTML = h;
+  $('aficha').addEventListener('change', function (){ aio.ficha = $('aficha').value; cargarFichaAio(); });
+  Array.prototype.forEach.call($('aio-vista').querySelectorAll('.apaso'), function (x){
+    x.addEventListener('change', function (){
+      var m = x.dataset.m; aio.r[m] = aio.r[m] || { p: '', n: '' }; aio.r[m].p = x.value; respaldarAio(); contarAio();
+    });
+  });
+  Array.prototype.forEach.call($('aio-vista').querySelectorAll('.nb'), function (b){
+    b.addEventListener('click', function (){
+      var m = b.dataset.m; aio.r[m] = aio.r[m] || { p: '', n: '' };
+      aio.r[m].n = aio.r[m].n === b.dataset.n ? '' : b.dataset.n; respaldarAio(); pintarAio();
+    });
+  });
+  aio.ficha = f.f;
+  contarAio();
+}
+
+function contarAio(){
+  var n = Object.keys(aio.r).filter(function (m){ return aio.r[m].p || aio.r[m].n; }).length;
+  $('guardar').disabled = false;
+  $('guardar').textContent = n ? 'Guardar el registro (' + n + ')' : 'Marca paso o nivel';
+}
+
+function guardarAio(){
+  var f = (aio.datos.fichas || []).filter(function (x){ return x.f === aio.ficha; })[0];
+  if (!f) return;
+  var nom = {}; padron.forEach(function (a){ nom[a.m] = a.n; });
+  var regs = Object.keys(aio.r).filter(function (m){ return aio.r[m].p || aio.r[m].n; }).map(function (m){
+    return { m: m, nom: nom[m] || '', p: aio.r[m].p, n: aio.r[m].n };
+  });
+  respaldarAio();
+  $('guardar').disabled = true; $('guardar').textContent = 'Guardando…';
+  google.script.run.withSuccessHandler(function (r){
+    $('guardar').disabled = false;
+    if (r.ok) { olvidarAio(); aio.guardada = true; aio.pendiente = false;
+                (aio.datos.registros = aio.datos.registros || {})[aio.ficha] = JSON.parse(JSON.stringify(aio.r)); }
+    $('avisos').innerHTML = '<div class="aviso ' + (r.ok ? 'bien' : 'mal') + '">' + esc(r.mensaje) +
+      (r.ok ? '' : ' Lo que marcaste sigue guardado en este teléfono.') + '</div>';
+    pintarAio(); window.scrollTo(0, 0);
+  }).withFailureHandler(function (e){
+    $('guardar').disabled = false; $('guardar').textContent = 'Reintentar';
+    $('avisos').innerHTML = '<div class="aviso mal">No se pudo enviar: ' + esc(e && e.message ? e.message : e) +
+      '. <b>Lo que marcaste sigue guardado en este teléfono</b>.</div>';
+    window.scrollTo(0, 0);
+  }).api_guardar_sesion_aio({ fecha: $('fecha').value, grupo: $('grupo').value, ficha: f.f, version: f.v, regs: regs });
+}
+
+/* --- V18: revision presencial ------------------------------------------- */
+var rev = { abierto: false, datos: null, tarea: '', r: {} };
+function claveRev(){ return 'siaef-rev|' + $('grupo').value + '|' + rev.tarea; }
+function respaldarRev(){ try { localStorage.setItem(claveRev(), JSON.stringify(rev.r)); } catch(e){} }
+function recuperarRev(){ try { var v = localStorage.getItem(claveRev()); return v ? JSON.parse(v) : null; } catch(e){ return null; } }
+function olvidarRev(){ try { localStorage.removeItem(claveRev()); } catch(e){} }
+
+function abrirRev(){
+  if (aio.abierto) cerrarAioVista();
+  if (dia.abierto) cerrarDiarioVista();
+  rev.abierto = true;
+  ['lista','candado','panel','informe-vista'].forEach(function (id){ $(id).style.display = 'none'; });
+  ['todos','borrar','tutorias','informe','diario','aio'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('pildoras').style.display = 'none';   /* V19: los conteos del pase de lista aqui confunden */
+  $('revisar').textContent = 'Pase de lista';
+  $('h1').textContent = 'Revisar tareas';
+  $('rev-vista').style.display = '';
+  $('rev-vista').innerHTML = '<div class="chica">Cargando las tareas…</div>';
+  $('avisos').innerHTML = '';
+  $('guardar').style.display = ''; $('guardar').disabled = true; $('guardar').textContent = 'Cargando…';
+  google.script.run.withSuccessHandler(function (d){
+    rev.datos = d;
+    if (!rev.tarea || !d.tareas.filter(function (t){ return t.id === rev.tarea; }).length)
+      rev.tarea = d.tareas.length ? d.tareas[0].id : '';
+    cargarTareaRev();
+  }).withFailureHandler(function (e){
+    $('rev-vista').innerHTML = '<div class="aviso mal">No se pudieron leer las tareas: ' + esc(e && e.message ? e.message : e) + '</div>';
+    $('guardar').disabled = true;
+  }).api_presenciales($('grupo').value);
+}
+function cargarTareaRev(){
+  var ya = (rev.datos.marcas || {})[rev.tarea] || {};
+  rev.r = {};
+  Object.keys(ya).forEach(function (m){ if (ya[m].e || ya[m].p) rev.r[m] = { e: ya[m].e || '', p: ya[m].p || '' }; });
+  var loc = recuperarRev(); rev.pendiente = !!loc; if (loc) rev.r = loc;
+  pintarRev();
+}
+function cerrarRevVista(){
+  rev.abierto = false;
+  $('rev-vista').style.display = 'none';
+  $('revisar').textContent = 'Revisar tareas';
+  $('h1').textContent = tituloGrupo();
+  $('lista').style.display = '';
+  ['tutorias','informe'].forEach(function (id){ $(id).style.display = ''; });
+  $('pildoras').style.display = 'contents';
+}
+function cerrarRev(){ cerrarRevVista(); cargar(); }
+function pintarRev(){
+  var d = rev.datos, h = '';
+  if (!d.tareas.length) {
+    $('rev-vista').innerHTML = '<div class="aviso mal">No hay tareas presenciales publicadas para este grupo. En sIAef: ' +
+      '<b>Clase de hoy → Revisión presencial → Mandar las tareas presenciales al teléfono</b>.</div>';
+    $('guardar').disabled = true; $('guardar').textContent = 'Sin tareas'; return;
+  }
+  var t = d.tareas.filter(function (x){ return x.id === rev.tarea; })[0] || d.tareas[0];
+  h += '<label class="chica">Tarea<select id="rtarea">' + d.tareas.map(function (x){
+    return '<option value="' + esc(x.id) + '"' + (x.id === t.id ? ' selected' : '') + '>' + esc(x.t) + '</option>';
+  }).join('') + '</select></label>';
+  if (rev.pendiente) h += '<div class="aviso mal">Hay revisiones que <b>no se llegaron a enviar</b>. Están cargadas abajo.</div>';
+  var fila = function (a){
+    var r = rev.r[a.m] || { e: '', p: '' };
+    return '<div class="afila"><div class="an2">' + esc(a.n) + '</div><div class="nbots">' +
+      '<button class="nb rb' + (r.e === 'revisada' ? ' on' : '') + '" data-m="' + esc(a.m) + '" data-e="revisada">Revisada</button>' +
+      '<button class="nb rb' + (r.e === 'no_hizo' ? ' on' : '') + '" data-m="' + esc(a.m) + '" data-e="no_hizo">No la hizo</button>' +
+      '<input class="rp" type="number" inputmode="decimal" min="0" step="0.5" placeholder="pts' + (t.p ? ' /' + esc(t.p) : '') +
+      '" style="width:78px" data-m="' + esc(a.m) + '" value="' + esc(r.p || '') + '"></div></div>';
+  };
+  h += padron.map(fila).join('');
+  h += '<div class="chica" style="margin-top:8px">«Revisada» cuenta como entregada en sIAef. Los puntos son opcionales; ' +
+       'pasan a Classroom como borrador solo desde sIAef. Toca otra vez para quitar.</div>';
+  $('rev-vista').innerHTML = h;
+  $('rtarea').addEventListener('change', function (){ rev.tarea = $('rtarea').value; cargarTareaRev(); });
+  Array.prototype.forEach.call($('rev-vista').querySelectorAll('.rb'), function (b){
+    b.addEventListener('click', function (){
+      var m = b.dataset.m; rev.r[m] = rev.r[m] || { e: '', p: '' };
+      rev.r[m].e = rev.r[m].e === b.dataset.e ? '' : b.dataset.e; respaldarRev(); pintarRev();
+    });
+  });
+  Array.prototype.forEach.call($('rev-vista').querySelectorAll('.rp'), function (x){
+    x.addEventListener('change', function (){
+      var m = x.dataset.m; rev.r[m] = rev.r[m] || { e: '', p: '' };
+      rev.r[m].p = x.value; if (x.value !== '' && !rev.r[m].e) rev.r[m].e = 'revisada';
+      respaldarRev(); pintarRev();
+    });
+  });
+  rev.tarea = t.id;
+  var n = Object.keys(rev.r).filter(function (m){ return rev.r[m].e; }).length;
+  $('guardar').disabled = false;
+  $('guardar').textContent = n ? 'Guardar la revisión (' + n + ')' : 'Marca a quien revisaste';
+}
+function guardarRev(){
+  var t = (rev.datos.tareas || []).filter(function (x){ return x.id === rev.tarea; })[0]; if (!t) return;
+  var nom = {}; padron.forEach(function (a){ nom[a.m] = a.n; });
+  var ya = (rev.datos.marcas || {})[rev.tarea] || {};
+  var ms = Object.keys(rev.r).concat(Object.keys(ya)).filter(function (m, i, arr){ return arr.indexOf(m) === i; });
+  var marcasR = ms.map(function (m){ var r = rev.r[m] || { e: '', p: '' }; return { m: m, n: nom[m] || '', e: r.e, p: r.p }; });
+  respaldarRev();
+  $('guardar').disabled = true; $('guardar').textContent = 'Guardando…';
+  google.script.run.withSuccessHandler(function (r){
+    $('guardar').disabled = false;
+    if (r.ok) { olvidarRev(); rev.pendiente = false; (rev.datos.marcas = rev.datos.marcas || {})[rev.tarea] = JSON.parse(JSON.stringify(rev.r)); }
+    $('avisos').innerHTML = '<div class="aviso ' + (r.ok ? 'bien' : 'mal') + '">' + esc(r.mensaje) +
+      (r.ok ? '' : ' Lo que marcaste sigue guardado en este teléfono.') + '</div>';
+    pintarRev(); window.scrollTo(0, 0);
+  }).withFailureHandler(function (e){
+    $('guardar').disabled = false; $('guardar').textContent = 'Reintentar';
+    $('avisos').innerHTML = '<div class="aviso mal">No se pudo enviar: ' + esc(e && e.message ? e.message : e) +
+      '. <b>Lo que marcaste sigue guardado en este teléfono</b>.</div>';
+    window.scrollTo(0, 0);
+  }).api_revisar({ grupo: $('grupo').value, tarea: t.id, titulo: t.t, fecha: $('fecha').value, marcas: marcasR });
+}
+
+function falla(e){
+  $('guardar').textContent = 'Reintentar';
+  $('guardar').disabled = false;
+  $('avisos').innerHTML = '<div class="aviso mal">No se pudo cargar: ' +
+    esc(e && e.message ? e.message : e) + '</div>';
+}
+
+/* --- En el aula (V22): dado y equipos ------------------------------------
+   El algoritmo de equipos es el mismo de core/aula.R (sIAef): cambiar juntos. */
+var aula = { abierto: false, datos: null, ya: [], sel: '', eq: null, modo: 'apoyo', tam: 4, det: false, msg: '' };
+var AULA_MIN = 3;
+var AULA_MODOS = { apoyo: 'Homogéneo con apoyo (recomendado)', homogeneo: 'Homogéneo', mixto: 'Mixto', azar: 'Al azar' };
+var AULA_PRINCIPIO = 'Entre los presentes, por su puntaje en lo calificado. Equipos de puntaje parecido, salvo el tercio más bajo, ' +
+  'que se completa con compañeros de nivel medio-bajo y nunca con los más aventajados: a los de nivel medio les va mejor en ' +
+  'equipos homogéneos y a los altos les da igual (Lou y cols., 1996; Saleh y cols., 2005); los de nivel bajo aprenden más con ' +
+  'quien puede explicarles (Saleh y cols., 2005; Webb y cols., 1998). Una distancia grande produce dictado, no explicación (AIO). ' +
+  'Dentro de cada equipo, parejas de puntaje contiguo.';
+var AULA_SUG = [
+  'Una sola entrega por equipo y roles que rotan: explica, pregunta, escribe, verifica.',
+  'Al cerrar, el dado elige quién del equipo explica: cualquiera debe poder hacerlo.',
+  'Se ayuda dando el porqué, no la respuesta.',
+  'En parejas (AIO): quien explica nombra cada paso; quien escucha pregunta «¿por qué puedes hacer eso?». Luego se intercambian.',
+  'Tarea a la medida del nivel del equipo; pasa primero con el equipo C.',
+  'Cierre de 2 minutos: qué funcionó y qué cambiarían.'];
+
+function claveDado(){ return 'siaef-dado|' + $('grupo').value + '|' + $('fecha').value; }
+function presentesAula(){
+  return padron.filter(function (a){ var k = marcas[a.m]; return k && (k.e === 'Presente' || k.e === 'Retardo'); });
+}
+function abrirAula(){
+  aula.abierto = true; aula.sel = ''; aula.eq = null; aula.msg = '';
+  try { aula.ya = JSON.parse(localStorage.getItem(claveDado()) || '[]'); } catch (e) { aula.ya = []; }
+  ['lista','candado','panel','informe-vista','diario-vista','aio-vista','rev-vista'].forEach(function (id){ $(id).style.display = 'none'; });
+  ['todos','borrar','tutorias','informe','diario','aio','revisar','foto','guardar'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('aula').textContent = 'Pase de lista'; $('h1').textContent = 'En el aula';
+  $('avisos').innerHTML = '';
+  $('aula-vista').style.display = '';
+  $('aula-vista').innerHTML = '<div class="chica">Cargando…</div>';
+  google.script.run.withSuccessHandler(function (d){ aula.datos = d; pintarAula(); })
+    .withFailureHandler(function (e){ aula.datos = { pts: {}, part: {}, desde: '' }; aula.msg = 'Sin puntajes: ' + (e && e.message ? e.message : e); pintarAula(); })
+    .api_aula($('grupo').value);
+}
+function cerrarAula(){
+  aula.abierto = false;
+  $('aula-vista').style.display = 'none'; $('aula').textContent = '🎲 En el aula';
+  $('h1').textContent = tituloGrupo(); $('lista').style.display = '';
+  ['tutorias','informe','guardar'].forEach(function (id){ $(id).style.display = ''; });
+  cargar();
+}
+function nombreDe(m){ var a = padron.filter(function (z){ return z.m === m; })[0]; return a ? a.n : m; }
+function tirarDado(){
+  var pr = presentesAula().map(function (a){ return a.m; });
+  if (!pr.length) return;
+  var cand = pr.filter(function (m){ return aula.ya.indexOf(m) < 0; });
+  if (!cand.length) { aula.ya = []; cand = pr.slice(); }
+  var part = (aula.datos && aula.datos.part) || {};
+  var w = cand.map(function (m){ return 1 / (1 + (part[m] || 0)); });
+  var t = w.reduce(function (a, b){ return a + b; }, 0) * Math.random(), k = 0;
+  while (k < cand.length - 1 && (t -= w[k]) > 0) k++;
+  aula.sel = cand[k]; aula.ya.push(aula.sel);
+  try { localStorage.setItem(claveDado(), JSON.stringify(aula.ya)); } catch (e) {}
+  pintarAula();
+}
+function participo(){
+  var m = aula.sel; if (!m) return;
+  google.script.run.withSuccessHandler(function (r){
+    if (r.ok) { aula.datos.part[m] = (aula.datos.part[m] || 0) + 1; aula.msg = 'Participó: ' + nombreDe(m) + '.'; }
+    else aula.msg = r.mensaje;
+    pintarAula();
+  }).withFailureHandler(function (e){ aula.msg = 'No se pudo anotar: ' + (e && e.message ? e.message : e); pintarAula(); })
+    .api_anotar({ fecha: $('fecha').value, tipo: $('tipo').value, grupo: $('grupo').value, m: m, n: nombreDe(m), e: 'Participó', c: '', t: '' });
+}
+function barajar(x){ x = x.slice(); for (var i = x.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = x[i]; x[i] = x[j]; x[j] = t; } return x; }
+function tamanos(N, nt){ var b = Math.floor(N / nt), r = N % nt, o = []; for (var i = 0; i < nt; i++) o.push(b + (i < r ? 1 : 0)); return o; }
+function trozos(x, tam){ var o = [], k = 0; tam.forEach(function (t){ o.push(x.slice(k, k + t)); k += t; }); return o; }
+function formarEquipos(){
+  var pr = presentesAula().map(function (a){ return a.m; }), N = pr.length;
+  if (N < 2) return;
+  var tam = Math.max(2, aula.tam), nt = Math.max(1, Math.round(N / tam)), modo = aula.modo, aviso = '';
+  var pts = (aula.datos && aula.datos.pts) || {};
+  var pc = {}; pr.forEach(function (m){ var p = pts[m]; pc[m] = (p && p.p != null && p.n >= AULA_MIN) ? p.p : null; });
+  var con = pr.filter(function (m){ return pc[m] != null; }), sin = pr.filter(function (m){ return pc[m] == null; });
+  if (modo !== 'azar' && con.length < N / 2) { aviso = 'Solo ' + con.length + ' de ' + N + ' presentes tienen al menos ' + AULA_MIN + ' actividades calificadas: equipos al azar.'; modo = 'azar'; }
+  var eq;
+  if (modo === 'azar') eq = trozos(barajar(pr), tamanos(N, nt));
+  else {
+    var j = {}; con.forEach(function (m){ j[m] = pc[m] + (Math.random() * 8 - 4); });
+    var ord = con.slice().sort(function (a, b){ return j[b] - j[a]; });
+    var ntc = Math.min(nt, ord.length);
+    if (modo === 'mixto') {
+      eq = []; for (var i = 0; i < ntc; i++) eq.push([]);
+      ord.forEach(function (m, i){ var r = Math.floor(i / ntc), q = i % ntc; eq[r % 2 === 0 ? q : ntc - 1 - q].push(m); });
+    } else {
+      eq = trozos(ord, tamanos(ord.length, ntc));
+      if (modo === 'apoyo' && ntc >= 3) {
+        var b = Math.ceil(ntc / 3), ini = Math.max(0, ntc - b - Math.ceil(b / 2)), idx = [];
+        for (var x = ini; x < ntc; x++) idx.push(x);
+        var pool = []; idx.forEach(function (x){ pool = pool.concat(eq[x]); });
+        /* SIAEF_AULA_V2: intercalar alto y bajo del tramo; mismos tamanos (igual que en R). */
+        var h = Math.ceil(pool.length / 2), U = pool.slice(0, h), L = pool.slice(h), mz = [], mm = Math.min(U.length, L.length);
+        for (var q = 0; q < mm; q++) { mz.push(U[q]); mz.push(L[q]); }
+        mz = mz.concat(U.slice(mm), L.slice(mm));
+        var tz = idx.map(function (x){ return eq[x].length; }), pz = trozos(mz, tz);
+        idx.forEach(function (x, k){ eq[x] = pz[k]; });
+      }
+    }
+    barajar(sin).forEach(function (m){ var k = 0; eq.forEach(function (e, i){ if (e.length < eq[k].length) k = i; }); eq[k].push(m); });
+  }
+  var out = eq.map(function (ms){
+    ms = ms.slice().sort(function (a, b){ return (pc[b] == null ? -1 : pc[b]) - (pc[a] == null ? -1 : pc[a]); });
+    var vals = ms.map(function (m){ return pc[m]; }).filter(function (v){ return v != null; });
+    return { ms: ms, med: vals.length ? vals.reduce(function (a, b){ return a + b; }, 0) / vals.length : -1, nv: '' };
+  });
+  if (modo !== 'azar') {
+    out.sort(function (a, b){ return b.med - a.med; });
+    var ne = out.length;
+    out.forEach(function (e, i){ e.nv = ne < 3 ? (i === 0 ? 'A' : 'C') : ['A','B','C'][Math.min(2, Math.ceil(3 * (i + 1) / ne) - 1)]; });
+  }
+  aula.eq = { equipos: out, modo: modo, aviso: aviso, pc: pc };
+  pintarAula();
+}
+function parejas(ms){
+  var o = []; for (var i = 0; i < ms.length; i += 2) o.push(ms.slice(i, i + 2));
+  if (o.length > 1 && o[o.length - 1].length === 1) { var u = o.pop(); o[o.length - 1] = o[o.length - 1].concat(u); }
+  return o;
+}
+function guardarEquipos(){
+  if (!aula.eq) return;
+  var filas = [];
+  aula.eq.equipos.forEach(function (e, i){ parejas(e.ms).forEach(function (p, k){ p.forEach(function (m){
+    filas.push({ e: i + 1, nv: e.nv, pa: k + 1, m: m, n: nombreDe(m) }); }); }); });
+  google.script.run.withSuccessHandler(function (r){ aula.msg = r.mensaje; pintarAula(); })
+    .withFailureHandler(function (e){ aula.msg = 'No se pudo guardar: ' + (e && e.message ? e.message : e); pintarAula(); })
+    .api_guardar_equipos({ fecha: $('fecha').value, grupo: $('grupo').value, modo: aula.eq.modo, tam: aula.tam, filas: filas });
+}
+function pintarAula(){
+  var pr = presentesAula(), h = '';
+  if (aula.msg) h += '<div class="aviso">' + esc(aula.msg) + '</div>';
+  if (!previa || !pr.length) {
+    $('aula-vista').innerHTML = h + '<div class="aviso mal">Guarda primero el pase de lista de esta sesión: el dado y los equipos usan a los presentes.</div>';
+    return;
+  }
+  h += '<h2>Dado de participación</h2><div class="chica">' + pr.length + ' presentes · favorece a quien menos ha participado · salieron ' +
+       aula.ya.length + ' en esta ronda</div>';
+  if (aula.sel) h += '<div class="dado"><div class="quien">' + esc(nombreDe(aula.sel)) + '</div><div class="chica">Lleva ' +
+       ((aula.datos.part || {})[aula.sel] || 0) + ' participación(es) en el parcial</div>' +
+       '<button class="aulabtn" id="au-part">Participó</button><button class="aulabtn sec" id="au-dado2">Otro</button></div>';
+  else h += '<div style="margin:8px 0"><button class="aulabtn" id="au-dado">🎲 Tirar el dado</button></div>';
+  h += '<button class="aulabtn sec" id="au-ronda">Nueva ronda</button>';
+  h += '<h2>Equipos del momento</h2><div class="campos"><label>Por equipo<select id="au-tam">' +
+       [2,3,4,5].map(function (t){ return '<option' + (t === aula.tam ? ' selected' : '') + '>' + t + '</option>'; }).join('') +
+       '</select></label><label>Cómo<select id="au-modo">' + Object.keys(AULA_MODOS).map(function (k){
+         return '<option value="' + k + '"' + (k === aula.modo ? ' selected' : '') + '>' + esc(AULA_MODOS[k]) + '</option>'; }).join('') +
+       '</select></label></div><div style="margin:8px 0"><button class="aulabtn" id="au-formar">Formar equipos</button>' +
+       (aula.eq ? '<button class="aulabtn sec" id="au-guardar">Guardar</button>' : '') + '</div>';
+  if (aula.datos && !aula.datos.conPuntajes) h += '<div class="chica">Aún no hay puntajes de sIAef para este grupo (en la computadora: Clase de hoy → Dado y equipos → «Mandar puntajes al teléfono»). Sin puntajes, los equipos salen al azar.</div>';
+  if (aula.eq) {
+    if (aula.eq.aviso) h += '<div class="aviso">' + esc(aula.eq.aviso) + '</div>';
+    h += '<label class="sinav"><input type="checkbox" id="au-det"' + (aula.det ? ' checked' : '') + '> Ver nivel y puntajes (solo para ti)</label>';
+    h += '<div class="eqs">' + aula.eq.equipos.map(function (e, i){
+      return '<div class="eq' + (aula.det && e.nv === 'C' ? ' c' : '') + '"><b>Equipo ' + (i + 1) + '</b>' +
+        (aula.det && e.nv ? ' <span class="chip">Nivel ' + e.nv + '</span>' : '') +
+        (aula.det && e.nv === 'C' ? ' <span class="chica">· pasa primero aquí</span>' : '') +
+        parejas(e.ms).map(function (p, k){ return '<div class="par"><span class="chica">' + (p.length === 3 ? 'Trío' : 'Pareja ' + (k + 1)) + ':</span> ' +
+          p.map(function (m){ return esc(nombreDe(m)) + (aula.det ? ' <span class="chica">(' + (aula.eq.pc[m] == null ? '—' : Math.round(aula.eq.pc[m]) + ' %') + ')</span>' : ''); }).join(' · ') + '</div>'; }).join('') +
+        '</div>'; }).join('') + '</div>';
+  }
+  h += '<div class="principio"><b>Principio para formar los equipos.</b> ' + esc(AULA_PRINCIPIO) +
+       '<br><b>Para que el trabajo en equipo funcione:</b><ul>' + AULA_SUG.map(function (x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+  $('aula-vista').innerHTML = h;
+  var on = function (id, f){ var el = $(id); if (el) el.addEventListener('click', f); };
+  on('au-dado', tirarDado); on('au-dado2', tirarDado); on('au-part', participo);
+  on('au-ronda', function (){ aula.ya = []; aula.sel = ''; try { localStorage.removeItem(claveDado()); } catch (e) {} pintarAula(); });
+  on('au-formar', formarEquipos); on('au-guardar', guardarEquipos);
+  var t = $('au-tam'); if (t) t.addEventListener('change', function (){ aula.tam = Number(t.value); });
+  var mo = $('au-modo'); if (mo) mo.addEventListener('change', function (){ aula.modo = mo.value; });
+  var dt = $('au-det'); if (dt) dt.addEventListener('change', function (){ aula.det = dt.checked; pintarAula(); });
+}
+
+/* --- Notas de la clase (V23) --------------------------------------------- */
+var nota = { abierto: false, lista: [], tipos: [], msg: '', b: { t: '', tipo: 'Otra', m: '', g: false } };
+function abrirNota(){
+  nota.abierto = true; nota.msg = '';
+  ['lista','candado','panel','informe-vista','diario-vista','aio-vista','rev-vista','aula-vista'].forEach(function (id){ $(id).style.display = 'none'; });
+  ['todos','borrar','tutorias','informe','diario','aio','revisar','aula','foto','guardar'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('nota').textContent = 'Pase de lista'; $('h1').textContent = 'Notas de la clase'; $('avisos').innerHTML = '';
+  $('nota-vista').style.display = ''; $('nota-vista').innerHTML = '<div class="chica">Cargando…</div>';
+  pedirNotas();
+}
+function pedirNotas(){
+  google.script.run.withSuccessHandler(function (d){ nota.lista = d.notas || []; nota.tipos = d.tipos || []; pintarNota(); })
+    .withFailureHandler(function (e){ nota.msg = 'No se pudo leer: ' + (e && e.message ? e.message : e); pintarNota(); })
+    .api_notas_hoy($('fecha').value, $('grupo').value);
+}
+function cerrarNota(){
+  nota.abierto = false; $('nota-vista').style.display = 'none'; $('nota').textContent = '📝 Nota';
+  $('h1').textContent = tituloGrupo(); $('lista').style.display = '';
+  ['tutorias','informe','guardar'].forEach(function (id){ $(id).style.display = ''; });
+  cargar();
+}
+function pintarNota(){
+  var b = nota.b, h = '';
+  if (nota.msg) h += '<div class="aviso">' + esc(nota.msg) + '</div>';
+  h += '<div class="chica">Lo que no cabe en otro rubro: una idea para el tema, una errata del material, algo para la próxima clase o el examen. Se resuelve después en sIAef (Clase de hoy → Notas).</div>';
+  h += '<textarea id="nt-t" style="margin-top:8px;min-height:80px" placeholder="Escribe la nota">' + esc(b.t) + '</textarea>';
+  h += '<div class="campos" style="margin-top:6px"><label>Tipo<select id="nt-tipo">' + (nota.tipos.length ? nota.tipos : ['Otra']).map(function (t){
+         return '<option' + (t === b.tipo ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select></label>' +
+       '<label>Estudiante<select id="nt-m"><option value="">(ninguno)</option>' + padron.map(function (a){
+         return '<option value="' + esc(a.m) + '"' + (a.m === b.m ? ' selected' : '') + '>' + esc(a.n) + '</option>'; }).join('') + '</select></label></div>';
+  h += '<label class="sinav"><input type="checkbox" id="nt-g"' + (b.g ? ' checked' : '') + '> Para todos mis grupos</label>';
+  h += '<button class="aulabtn" id="nt-ok">Guardar nota</button>';
+  h += '<h2>Notas de hoy en este grupo</h2>';
+  h += nota.lista.length ? nota.lista.map(function (x){
+    return '<div class="dfila"><div class="dn">' + esc(x.t) + '</div><div class="dc">' + esc(x.tipo) + (x.n ? ' · ' + esc(x.n) : '') + (x.g ? ' · todos los grupos' : '') +
+      ' <button class="mini peligro" data-id="' + esc(x.id) + '" style="float:right">Borrar</button></div></div>'; }).join('')
+    : '<div class="chica">Aún no hay notas hoy.</div>';
+  $('nota-vista').innerHTML = h;
+  var sinc = function (){ b.t = $('nt-t').value; b.tipo = $('nt-tipo').value; b.m = $('nt-m').value; b.g = $('nt-g').checked; };
+  ['nt-t','nt-tipo','nt-m','nt-g'].forEach(function (id){ $(id).addEventListener('change', sinc); });
+  $('nt-t').addEventListener('input', sinc);
+  $('nt-ok').addEventListener('click', function (){
+    sinc(); if (!b.t.trim()) { nota.msg = 'Escribe la nota.'; pintarNota(); return; }
+    var al = padron.filter(function (a){ return a.m === b.m; })[0];
+    $('nt-ok').disabled = true; $('nt-ok').textContent = 'Guardando…';
+    google.script.run.withSuccessHandler(function (r){
+      nota.msg = r.mensaje; if (r.ok) nota.b = { t: '', tipo: 'Otra', m: '', g: false }; pedirNotas();
+    }).withFailureHandler(function (e){ nota.msg = 'No se pudo guardar: ' + (e && e.message ? e.message : e) + '. Tu nota sigue aquí.'; pintarNota(); })
+      .api_nota({ fecha: $('fecha').value, grupo: $('grupo').value, tipo: b.tipo, m: b.m, n: al ? al.n : '', texto: b.t, general: b.g });
+  });
+  Array.prototype.forEach.call($('nota-vista').querySelectorAll('button[data-id]'), function (x){
+    x.addEventListener('click', function (){
+      if (!confirm('¿Borrar esta nota?')) return;
+      google.script.run.withSuccessHandler(function (r){ nota.msg = r.mensaje; pedirNotas(); }).api_borrar_nota(x.dataset.id);
+    });
+  });
+}
+
+/* --- Fotos del pizarron (V29) --------------------------------------------- */
+var foto = { abierto: false, lista: [], msg: '', autor: 'profesor', m: '', nota: '', limpiar: true, cola: 0, previas: {} };
+function abrirFoto(){
+  foto.abierto = true; foto.msg = '';
+  ['lista','candado','panel','informe-vista','diario-vista','aio-vista','rev-vista','aula-vista','nota-vista'].forEach(function (id){ $(id).style.display = 'none'; });
+  ['todos','borrar','tutorias','informe','diario','aio','revisar','aula','nota','guardar'].forEach(function (id){ $(id).style.display = 'none'; });
+  $('foto').textContent = 'Pase de lista'; $('h1').textContent = 'Fotos del pizarrón'; $('avisos').innerHTML = '';
+  $('foto-vista').style.display = ''; $('foto-vista').innerHTML = '<div class="chica">Cargando…</div>';
+  pedirFotos();
+}
+function cerrarFoto(){
+  foto.abierto = false; $('foto-vista').style.display = 'none'; $('foto').textContent = '📷 Pizarrón';
+  $('h1').textContent = tituloGrupo(); $('lista').style.display = '';
+  ['tutorias','informe','guardar'].forEach(function (id){ $(id).style.display = ''; });
+  cargar();
+}
+function pedirFotos(){
+  google.script.run.withSuccessHandler(function (d){ foto.lista = d.fotos || []; pintarFoto(); })
+    .withFailureHandler(function (e){ foto.msg = 'No se pudo leer: ' + (e && e.message ? e.message : e); pintarFoto(); })
+    .api_pizarron_hoy($('fecha').value, $('grupo').value);
+}
+/* Fondo blanco parejo: se divide cada pixel entre la luz del fondo (la imagen
+   muy borrosa) y luego se marcan los trazos y el color del plumon. */
+function limpiarPizarron(cv){
+  var w = cv.width, h = cv.height, cx = cv.getContext('2d');
+  var sw = Math.max(8, Math.round(w / 24)), sh = Math.max(8, Math.round(h / 24));
+  var ch = document.createElement('canvas'); ch.width = sw; ch.height = sh;
+  var c2 = ch.getContext('2d'); c2.imageSmoothingEnabled = true; c2.drawImage(cv, 0, 0, sw, sh);
+  // un maximo local quita la tinta del fondo estimado
+  var bd = c2.getImageData(0, 0, sw, sh), b = bd.data, mx = new Uint8ClampedArray(b.length);
+  for (var y = 0; y < sh; y++) for (var x = 0; x < sw; x++) {
+    var o = (y * sw + x) * 4;
+    for (var k = 0; k < 3; k++) { var m = 0;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+        var yy = Math.min(sh - 1, Math.max(0, y + dy)), xx = Math.min(sw - 1, Math.max(0, x + dx));
+        var v = b[(yy * sw + xx) * 4 + k]; if (v > m) m = v; }
+      mx[o + k] = m; }
+    mx[o + 3] = 255; }
+  var pr = new Uint8ClampedArray(mx.length);                                   // y un promedio suaviza los bordes de los reflejos
+  for (var y2 = 0; y2 < sh; y2++) for (var x2 = 0; x2 < sw; x2++) for (var k2 = 0; k2 < 4; k2++) { var s2 = 0, n2 = 0;
+    for (var ey = -2; ey <= 2; ey++) for (var ex = -2; ex <= 2; ex++) {
+      var y3 = y2 + ey, x3 = x2 + ex; if (y3 < 0 || y3 >= sh || x3 < 0 || x3 >= sw) continue; s2 += mx[(y3 * sw + x3) * 4 + k2]; n2++; }
+    pr[(y2 * sw + x2) * 4 + k2] = s2 / n2; }
+  c2.putImageData(new ImageData(pr, sw, sh), 0, 0);
+  var fondo = document.createElement('canvas'); fondo.width = w; fondo.height = h;
+  var cf = fondo.getContext('2d'); cf.imageSmoothingEnabled = true; cf.drawImage(ch, 0, 0, w, h);
+  var F = cf.getImageData(0, 0, w, h).data, I = cx.getImageData(0, 0, w, h), d = I.data;
+  for (var i = 0; i < d.length; i += 4) {
+    var r = Math.min(255, d[i] * 255 / Math.max(F[i], 40)), g = Math.min(255, d[i + 1] * 255 / Math.max(F[i + 1], 40)),
+        bl = Math.min(255, d[i + 2] * 255 / Math.max(F[i + 2], 40));
+    var gr = (r + g + bl) / 3;
+    r = gr + (r - gr) * 1.5; g = gr + (g - gr) * 1.5; bl = gr + (bl - gr) * 1.5;            // color del plumon
+    var t = function (v){ v = 255 - (255 - v) * 1.7; return v > 238 ? 255 : (v < 0 ? 0 : v); };   // trazos marcados
+    d[i] = t(r); d[i + 1] = t(g); d[i + 2] = t(bl);
+  }
+  cx.putImageData(I, 0, 0);
+}
+/* Achica a 1600 px (lado mayor), limpia si se pidio y devuelve jpeg en base64. */
+function prepararFoto(file, limpiar, listo, falla){
+  var url = URL.createObjectURL(file), img = new Image();
+  img.onload = function (){
+    try {
+      var esc = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      var cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * esc); cv.height = Math.round(img.naturalHeight * esc);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      if (limpiar) limpiarPizarron(cv);
+      var du = cv.toDataURL('image/jpeg', 0.82);
+      listo(du.split(',')[1], du);
+    } catch (e) { falla(e); }
+  };
+  img.onerror = function (){ falla(new Error('No se pudo abrir la imagen')); };
+  img.src = url;
+}
+function subirFotos(files){
+  var al = padron.filter(function (a){ return a.m === foto.m; })[0];
+  if (foto.autor === 'estudiante' && !al) { foto.msg = 'Elige al estudiante.'; pintarFoto(); return; }
+  Array.prototype.forEach.call(files, function (file){
+    foto.cola++; pintarFoto();
+    prepararFoto(file, foto.limpiar, function (b64, du){
+      google.script.run.withSuccessHandler(function (r){
+        foto.cola--; foto.msg = r.mensaje; if (r.ok && r.id) foto.previas[r.id] = du; pedirFotos();
+      }).withFailureHandler(function (e){ foto.cola--; foto.msg = 'No se pudo subir: ' + (e && e.message ? e.message : e) + '. Vuelve a intentarlo.'; pintarFoto(); })
+        .api_pizarron_subir({ fecha: $('fecha').value, grupo: $('grupo').value, b64: b64, autor: foto.autor,
+                              m: al ? al.m : '', n: al ? al.n : '', nota: foto.nota, limpia: foto.limpiar });
+    }, function (e){ foto.cola--; foto.msg = 'No se pudo preparar la foto: ' + e.message; pintarFoto(); });
+  });
+}
+function pintarFoto(){
+  var h = '';
+  if (foto.msg) h += '<div class="aviso">' + esc(foto.msg) + '</div>';
+  h += '<div class="chica">La foto se guarda en tu Drive (sIAef pizarrón / ' + esc($('grupo').value) + ' / ' + esc($('fecha').value) +
+       ') y aparece en sIAef: Clase de hoy → Presentar → Fotos del pizarrón.</div>';
+  h += '<div class="campos" style="margin-top:8px"><label>Quién lo escribió<select id="fz-autor">' +
+       '<option value="profesor"' + (foto.autor === 'profesor' ? ' selected' : '') + '>Profesor</option>' +
+       '<option value="estudiante"' + (foto.autor === 'estudiante' ? ' selected' : '') + '>Un estudiante</option></select></label>' +
+       (foto.autor === 'estudiante' ? '<label>Estudiante<select id="fz-m"><option value="">(elige)</option>' + padron.map(function (a){
+         return '<option value="' + esc(a.m) + '"' + (a.m === foto.m ? ' selected' : '') + '>' + esc(a.n) + '</option>'; }).join('') + '</select></label>' : '') + '</div>';
+  h += '<div class="campos" style="margin-top:6px"><label style="flex:1 1 100%">Nota (opcional)<input type="text" id="fz-nota" placeholder="ejercicio 3, error común…" value="' + esc(foto.nota) + '"></label></div>';
+  h += '<label class="sinav"><input type="checkbox" id="fz-limpia"' + (foto.limpiar ? ' checked' : '') + '> Limpiar pizarrón (fondo blanco, trazos marcados)</label>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
+       '<label class="aulabtn" style="flex:1;text-align:center;cursor:pointer">📷 Tomar foto<input type="file" id="fz-cam" accept="image/*" capture="environment" style="display:none"></label>' +
+       '<label class="aulabtn" style="flex:1;text-align:center;cursor:pointer;background:#fff;color:inherit;border:1px solid #ccc">🖼 De la galería<input type="file" id="fz-gal" accept="image/*" multiple style="display:none"></label></div>';
+  if (foto.cola > 0) h += '<div class="chica" style="margin-top:6px">Subiendo ' + foto.cola + ' foto' + (foto.cola > 1 ? 's' : '') + '…</div>';
+  h += '<h2>Fotos de hoy en este grupo</h2>';
+  h += foto.lista.length ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px">' + foto.lista.map(function (x){
+    var src = foto.previas[x.id] || x.mini;
+    return '<div class="dfila" style="padding:6px">' + (src ? '<img src="' + src + '" style="width:100%;border-radius:6px;display:block">' : '<div class="chica">(sin miniatura)</div>') +
+      '<div class="dc">' + (x.autor === 'Estudiante' ? esc(x.n || x.m) : 'Profesor') + (x.nota ? ' · ' + esc(x.nota) : '') +
+      ' <button class="mini peligro" data-id="' + esc(x.id) + '" style="float:right">Borrar</button></div></div>'; }).join('') + '</div>'
+    : '<div class="chica">Aún no hay fotos hoy.</div>';
+  $('foto-vista').innerHTML = h;
+  $('fz-autor').addEventListener('change', function (){ foto.autor = this.value; pintarFoto(); });
+  if ($('fz-m')) $('fz-m').addEventListener('change', function (){ foto.m = this.value; });
+  $('fz-nota').addEventListener('input', function (){ foto.nota = this.value; });
+  $('fz-limpia').addEventListener('change', function (){ foto.limpiar = this.checked; });
+  ['fz-cam','fz-gal'].forEach(function (id){ $(id).addEventListener('change', function (){ if (this.files && this.files.length) subirFotos(this.files); this.value = ''; }); });
+  Array.prototype.forEach.call($('foto-vista').querySelectorAll('button[data-id]'), function (x){
+    x.addEventListener('click', function (){
+      if (!confirm('¿Borrar esta foto? Se va a la papelera de tu Drive.')) return;
+      google.script.run.withSuccessHandler(function (r){ foto.msg = r.mensaje; pedirFotos(); }).api_pizarron_borrar(x.dataset.id);
+    });
+  });
+}
+
+/* SIAEF_APP_POST_V1 — la app recuerda dónde te quedaste (grupo y pantalla) y
+   atiende los atajos del icono (?ir=foto, ?ir=nota, ?ir=aula, ?ir=lista). */
+(function () {
+  var K = 'siaef_app_estado' + '_esime', ir = (new URLSearchParams(location.search)).get('ir') || '';
+  function est() { try { return JSON.parse(localStorage.getItem(K) || '{}'); } catch (e) { return {}; } }
+  function guardar(o) { try { var e = est(); for (var k in o) e[k] = o[k]; e.t = Date.now(); localStorage.setItem(K, JSON.stringify(e)); } catch (x) {} }
+  function envolver(nombre, despues) {
+    var f0 = window[nombre]; if (typeof f0 !== 'function') return;
+    window[nombre] = function () { var r = f0.apply(this, arguments); try { despues.apply(null, arguments); } catch (e) {} return r; };
+  }
+  var listo = false;
+  envolver('elegirGrupo', function (g) { if (listo) guardar({ g: g, p: 'lista' }); });
+  ['Foto', 'Diario', 'Aio', 'Rev', 'Aula', 'Nota'].forEach(function (k) {
+    envolver('abrir' + k, function () { if (listo) guardar({ p: k.toLowerCase() }); });
+    envolver('cerrar' + k, function () { if (listo) guardar({ p: 'lista' }); });
+  });
+  envolver('irPortada', function () {
+    if (listo) { guardar({ g: '', p: '' }); return; }
+    listo = true;   // primera portada = la app acaba de abrir: volver a donde estaba
+    var e = est(), reciente = e.t && Date.now() - e.t < 12 * 3600 * 1000;
+    var g = e.g && (window.grupos || []).some(function (z) { return z.g === e.g; }) ? e.g : '';
+    var pant = ir || (reciente ? e.p : '');
+    if (!g || (!reciente && !ir)) return;
+    elegirGrupo(g);
+    var abre = { foto: 'abrirFoto', diario: 'abrirDiario', aio: 'abrirAio', rev: 'abrirRev', aula: 'abrirAula', nota: 'abrirNota' }[pant];
+    if (abre && typeof window[abre] === 'function') setTimeout(function () { try { window[abre](pant === 'diario' ? '' : undefined); } catch (x) {} }, 900);
+  });
+  if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+})();
+
+arrancar();
+</script>
+<script>/* V26 */ try { if (window.self !== window.top && window.innerWidth < 760) document.body.classList.add('con-aviso-google'); } catch (e) { document.body.classList.add('con-aviso-google'); }</script>
+</body>
+</html>

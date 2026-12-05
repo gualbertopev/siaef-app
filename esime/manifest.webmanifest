@@ -1,0 +1,23 @@
+{
+  "name": "sIAef ESIME",
+  "short_name": "sIAef ESIME",
+  "description": "Pase de lista, anotaciones, registro AIO y fotos del pizarrón",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#7a1f3d",
+  "theme_color": "#7a1f3d",
+  "lang": "es-MX",
+  "icons": [
+    { "src": "icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Foto del pizarrón", "short_name": "Pizarrón", "url": "./?ir=foto" },
+    { "name": "Pase de lista", "short_name": "Lista", "url": "./?ir=lista" },
+    { "name": "Nota rápida", "short_name": "Nota", "url": "./?ir=nota" },
+    { "name": "Dado y equipos", "short_name": "Equipos", "url": "./?ir=aula" }
+  ]
+}
