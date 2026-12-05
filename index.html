@@ -113,7 +113,14 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V32 (sobre SIAEF_PWA_UI_V31, SIAEF_PWA_UI_V30)
+  MARCA: SIAEF_PWA_UI_V33 (sobre SIAEF_PWA_UI_V32, SIAEF_PWA_UI_V31)
+
+  V33. Camara rapida (solo en la app instalable). Visor a pantalla completa
+  dentro de la app: fotos seguidas sin salir, cada una se sube sola (o queda
+  en cola sin senal), cuadricula de guia, linterna si el telefono la tiene,
+  y la toma completa del sensor (lo que se ve es lo que se guarda). El atajo
+  «Foto del pizarron» del icono la abre directo. En la pagina de Google
+  (marco sin permiso de camara) sigue la camara del telefono.
 
   V32. El titulo decia el grupo anterior. Al volver a la portada el titulo se
   quedaba con el grupo de antes y elegir otro no lo cambiaba: se cargaba el
@@ -2606,8 +2613,8 @@ function subirFotos(files){
     foto.cola++; pintarFoto();
     prepararFoto(file, foto.limpiar, function (b64, du){
       google.script.run.withSuccessHandler(function (r){
-        foto.cola--; foto.msg = r.mensaje; if (r.ok && r.id) foto.previas[r.id] = du; pedirFotos();
-      }).withFailureHandler(function (e){ foto.cola--; foto.msg = 'No se pudo subir: ' + (e && e.message ? e.message : e) + '. Vuelve a intentarlo.'; pintarFoto(); })
+        foto.cola--; foto.msg = r.mensaje; if (r.ok && r.id) foto.previas[r.id] = du; pedirFotos(); pintarCamBotones();
+      }).withFailureHandler(function (e){ foto.cola--; foto.msg = 'No se pudo subir: ' + (e && e.message ? e.message : e) + '. Vuelve a intentarlo.'; pintarFoto(); pintarCamBotones(); camMensaje(foto.msg); })
         .api_pizarron_subir({ fecha: $('fecha').value, grupo: $('grupo').value, b64: b64, autor: foto.autor,
                               m: al ? al.m : '', n: al ? al.n : '', nota: foto.nota, limpia: foto.limpiar });
     }, function (e){ foto.cola--; foto.msg = 'No se pudo preparar la foto: ' + e.message; pintarFoto(); });
@@ -2626,7 +2633,8 @@ function pintarFoto(){
   h += '<div class="campos" style="margin-top:6px"><label style="flex:1 1 100%">Nota (opcional)<input type="text" id="fz-nota" placeholder="ejercicio 3, error común…" value="' + esc(foto.nota) + '"></label></div>';
   h += '<label class="sinav"><input type="checkbox" id="fz-limpia"' + (foto.limpiar ? ' checked' : '') + '> Limpiar pizarrón (fondo blanco, trazos marcados)</label>';
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
-       '<label class="aulabtn" style="flex:1;text-align:center;cursor:pointer">📷 Tomar foto<input type="file" id="fz-cam" accept="image/*" capture="environment" style="display:none"></label>' +
+       (camaraRapidaDisponible() ? '<button class="aulabtn" id="fz-rapida" style="flex:1 1 100%;font-size:1.05rem;padding:12px">📸 Cámara rápida (fotos seguidas)</button>' : '') +
+       '<label class="aulabtn" style="flex:1;text-align:center;cursor:pointer' + (camaraRapidaDisponible() ? ';background:#fff;color:inherit;border:1px solid #ccc' : '') + '">📷 ' + (camaraRapidaDisponible() ? 'Cámara del teléfono' : 'Tomar foto') + '<input type="file" id="fz-cam" accept="image/*" capture="environment" style="display:none"></label>' +
        '<label class="aulabtn" style="flex:1;text-align:center;cursor:pointer;background:#fff;color:inherit;border:1px solid #ccc">🖼 De la galería<input type="file" id="fz-gal" accept="image/*" multiple style="display:none"></label></div>';
   if (foto.cola > 0) h += '<div class="chica" style="margin-top:6px">Subiendo ' + foto.cola + ' foto' + (foto.cola > 1 ? 's' : '') + '…</div>';
   h += '<h2>Fotos de hoy en este grupo</h2>';
@@ -2641,6 +2649,7 @@ function pintarFoto(){
   if ($('fz-m')) $('fz-m').addEventListener('change', function (){ foto.m = this.value; });
   $('fz-nota').addEventListener('input', function (){ foto.nota = this.value; });
   $('fz-limpia').addEventListener('change', function (){ foto.limpiar = this.checked; });
+  if ($('fz-rapida')) $('fz-rapida').addEventListener('click', abrirCamara);
   ['fz-cam','fz-gal'].forEach(function (id){ $(id).addEventListener('change', function (){ if (this.files && this.files.length) subirFotos(this.files); this.value = ''; }); });
   Array.prototype.forEach.call($('foto-vista').querySelectorAll('button[data-id]'), function (x){
     x.addEventListener('click', function (){
@@ -2649,6 +2658,105 @@ function pintarFoto(){
     });
   });
 }
+
+
+/* V33: camara rapida dentro de la app instalable. */
+function camaraRapidaDisponible(){
+  return !!(window.SIAEF_APP && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+}
+var cam = { stream: null, n: 0, linterna: false, cuadro: true };
+function abrirCamara(){
+  if (!camaraRapidaDisponible()) return;
+  if ($('cam-vista')) return;
+  var v = document.createElement('div'); v.id = 'cam-vista';
+  v.style.cssText = 'position:fixed;inset:0;z-index:60;background:#000;color:#fff;display:flex;flex-direction:column;touch-action:none;user-select:none';
+  v.innerHTML =
+    '<div style="position:relative;flex:1;overflow:hidden">' +
+      '<video id="cam-v" autoplay playsinline muted style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000"></video>' +
+      '<div id="cam-guia" style="position:absolute;pointer-events:none"></div>' +
+      '<div id="cam-flash" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s"></div>' +
+      '<div id="cam-msg" style="position:absolute;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));text-align:center;font-size:.9rem;text-shadow:0 1px 3px #000"></div>' +
+    '</div>' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:#000">' +
+      '<button id="cam-x" aria-label="Cerrar" style="width:56px;height:56px;border-radius:50%;border:0;background:#333;color:#fff;font-size:1.4rem">✕</button>' +
+      '<div style="display:flex;flex-direction:column;align-items:center;gap:6px">' +
+        '<button id="cam-disparo" aria-label="Tomar foto" style="width:78px;height:78px;border-radius:50%;border:5px solid #fff;background:#fff;box-shadow:inset 0 0 0 4px #000"></button>' +
+        '<div id="cam-cuenta" style="font-size:.78rem;opacity:.85;min-height:1em"></div></div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">' +
+        '<button id="cam-luz" style="display:none;border:0;border-radius:14px;padding:6px 10px;background:#333;color:#fff">🔦</button>' +
+        '<button id="cam-limpia" style="border:0;border-radius:14px;padding:6px 10px;background:#333;color:#fff;font-size:.8rem"></button>' +
+        '<button id="cam-cuad" style="border:0;border-radius:14px;padding:6px 10px;background:#333;color:#fff;font-size:.8rem">▦</button></div>' +
+    '</div>';
+  document.body.appendChild(v);
+  cam.n = 0; pintarCamBotones(); camMensaje('Abriendo la cámara…');
+  $('cam-x').addEventListener('click', cerrarCamara);
+  $('cam-disparo').addEventListener('click', dispararCamara);
+  $('cam-limpia').addEventListener('click', function (){ foto.limpiar = !foto.limpiar; pintarCamBotones(); });
+  $('cam-cuad').addEventListener('click', function (){ cam.cuadro = !cam.cuadro; acomodarGuia(); });
+  $('cam-luz').addEventListener('click', function (){
+    var t = cam.stream && cam.stream.getVideoTracks()[0]; if (!t) return;
+    cam.linterna = !cam.linterna;
+    t.applyConstraints({ advanced: [{ torch: cam.linterna }] }).catch(function (){ cam.linterna = false; });
+    pintarCamBotones();
+  });
+  window.addEventListener('resize', acomodarGuia);
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' },
+      width: { ideal: 4096 }, height: { ideal: 3072 }, aspectRatio: { ideal: 4 / 3 } } })   // todo el sensor (4:3)
+    .then(function (st){
+      if (!$('cam-vista')) { st.getTracks().forEach(function (t){ t.stop(); }); return; }
+      cam.stream = st; var vid = $('cam-v'); vid.srcObject = st;
+      vid.onloadedmetadata = function (){ acomodarGuia(); camMensaje(''); };
+      var t = st.getVideoTracks()[0], cap = t.getCapabilities ? t.getCapabilities() : {};
+      if (cap.torch) $('cam-luz').style.display = '';
+      if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function (){});
+    })
+    .catch(function (e){
+      camMensaje(/NotAllowed|Permission/i.test(e && e.name || '') ?
+        'Sin permiso de cámara. Actívalo en Ajustes → Apps → sIAef → Permisos, o usa «Cámara del teléfono».' :
+        'No se pudo abrir la cámara: ' + (e && e.message ? e.message : e));
+    });
+}
+function camMensaje(t){ if ($('cam-msg')) $('cam-msg').textContent = t || ''; }
+function pintarCamBotones(){
+  if (!$('cam-vista')) return;
+  $('cam-limpia').textContent = foto.limpiar ? '✨ Limpiar: sí' : '✨ Limpiar: no';
+  $('cam-luz').style.background = cam.linterna ? '#f5c518' : '#333'; $('cam-luz').style.color = cam.linterna ? '#000' : '#fff';
+  var t = cam.n ? cam.n + ' tomada' + (cam.n > 1 ? 's' : '') : 'Toca para tomar';
+  if (foto.cola > 0) t += ' · subiendo ' + foto.cola;
+  $('cam-cuenta').textContent = t;
+}
+/* La guia (tercios) va sobre la imagen real, no sobre las franjas negras. */
+function acomodarGuia(){
+  var vid = $('cam-v'), g = $('cam-guia'); if (!vid || !g) return;
+  var W = vid.clientWidth, H = vid.clientHeight, vw = vid.videoWidth || 4, vh = vid.videoHeight || 3;
+  var e = Math.min(W / vw, H / vh), w = vw * e, h = vh * e;
+  g.style.left = (W - w) / 2 + 'px'; g.style.top = (H - h) / 2 + 'px'; g.style.width = w + 'px'; g.style.height = h + 'px';
+  var l = 'rgba(255,255,255,.35)';
+  g.style.backgroundImage = cam.cuadro ? 'linear-gradient(to right,transparent calc(33.3% - .5px),' + l + ' calc(33.3% - .5px),' + l + ' calc(33.3% + .5px),transparent calc(33.3% + .5px),transparent calc(66.6% - .5px),' + l + ' calc(66.6% - .5px),' + l + ' calc(66.6% + .5px),transparent calc(66.6% + .5px)),' +
+    'linear-gradient(to bottom,transparent calc(33.3% - .5px),' + l + ' calc(33.3% - .5px),' + l + ' calc(33.3% + .5px),transparent calc(33.3% + .5px),transparent calc(66.6% - .5px),' + l + ' calc(66.6% - .5px),' + l + ' calc(66.6% + .5px),transparent calc(66.6% + .5px))' : 'none';
+  g.style.outline = cam.cuadro ? '1px solid ' + l : 'none';
+}
+function dispararCamara(){
+  var vid = $('cam-v'); if (!vid || !vid.videoWidth) return;
+  if (foto.autor === 'estudiante' && !padron.some(function (a){ return a.m === foto.m; })) { camMensaje('Elige primero al estudiante (cierra la cámara).'); return; }
+  var cv = document.createElement('canvas'); cv.width = vid.videoWidth; cv.height = vid.videoHeight;
+  cv.getContext('2d').drawImage(vid, 0, 0, cv.width, cv.height);
+  var fl = $('cam-flash'); fl.style.transition = 'none'; fl.style.opacity = '.85';
+  setTimeout(function (){ fl.style.transition = 'opacity .25s'; fl.style.opacity = '0'; }, 40);
+  if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {}
+  cv.toBlob(function (b){
+    if (!b) { camMensaje('No se pudo tomar la foto.'); return; }
+    cam.n++; subirFotos([b]); pintarCamBotones();
+  }, 'image/jpeg', 0.92);
+}
+function cerrarCamara(){
+  if (cam.stream) cam.stream.getTracks().forEach(function (t){ t.stop(); });
+  cam.stream = null; cam.linterna = false;
+  window.removeEventListener('resize', acomodarGuia);
+  var v = $('cam-vista'); if (v) v.remove();
+  if (foto.abierto) pintarFoto();
+}
+document.addEventListener('visibilitychange', function (){ if (document.hidden && $('cam-vista')) cerrarCamara(); });
 
 /* SIAEF_APP_POST_V1 — la app recuerda dónde te quedaste (grupo y pantalla) y
    atiende los atajos del icono (?ir=foto, ?ir=nota, ?ir=aula, ?ir=lista). */
@@ -2675,7 +2783,8 @@ function pintarFoto(){
     if (!g || (!reciente && !ir)) return;
     elegirGrupo(g);
     var abre = { foto: 'abrirFoto', diario: 'abrirDiario', aio: 'abrirAio', rev: 'abrirRev', aula: 'abrirAula', nota: 'abrirNota' }[pant];
-    if (abre && typeof window[abre] === 'function') setTimeout(function () { try { window[abre](pant === 'diario' ? '' : undefined); } catch (x) {} }, 900);
+    if (abre && typeof window[abre] === 'function') setTimeout(function () { try { window[abre](pant === 'diario' ? '' : undefined);
+      if (ir === 'foto' && typeof window.abrirCamara === 'function' && window.camaraRapidaDisponible()) window.abrirCamara(); } catch (x) {} }, 900);   // el atajo abre la camara rapida
   });
   if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
 })();
