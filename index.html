@@ -113,7 +113,13 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V33 (sobre SIAEF_PWA_UI_V32, SIAEF_PWA_UI_V31)
+  MARCA: SIAEF_PWA_UI_V34 (sobre SIAEF_PWA_UI_V33, SIAEF_PWA_UI_V32)
+
+  V34. LA FECHA SE QUEDABA EN AYER. La app instalada no se recarga cada dia:
+  la fecha se ponia al abrir y, si la app seguia viva al dia siguiente, las
+  fotos, el pase de lista y las anotaciones se guardaban con la fecha de
+  ayer. Ahora, al volver a la app, cada minuto y antes de guardar o subir,
+  si cambio el dia la fecha pasa a hoy (y se avisa).
 
   V33. Camara rapida (solo en la app instalable). Visor a pantalla completa
   dentro de la app: fotos seguidas sin salir, cada una se sube sola (o queda
@@ -898,7 +904,7 @@ function arrancar(){
     if (ini.vacio) { sinPadron(); return; }
     grupos = ini.grupos;
     llenarGrupos();
-    $('fecha').value = ini.hoy;
+    $('fecha').value = ini.hoy; diaCarga = hoyTel();   // V34
     $('grupo').addEventListener('change', cambioGrupo);
     ['fecha','tipo'].forEach(function (id) {
       $(id).addEventListener('change', cargar);
@@ -1093,6 +1099,21 @@ var movido = 0, toqueIni = null;
   if (window.visualViewport) window.visualViewport.addEventListener('resize', m);
   if (window.ResizeObserver) try { new ResizeObserver(m).observe(document.documentElement); } catch (e) {}
 })();
+/* V34: el dia del telefono manda sobre la fecha que se puso al abrir la app. */
+var diaCarga = null;
+function hoyTel(){ var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function revisarDia(){
+  if (!diaCarga) return false;
+  var h = hoyTel(); if (h === diaCarga) return false;
+  diaCarga = h;
+  if ($('fecha').value === h) return false;
+  $('fecha').value = h;
+  try { avisoBreve('📅 Nuevo día: la fecha cambió a hoy.'); } catch (e) {}
+  if ($('grupo').value) { try { cargar(); } catch (e) {} }
+  return true;
+}
+document.addEventListener('visibilitychange', function (){ if (!document.hidden) revisarDia(); });
+setInterval(revisarDia, 60000);
 function avisoBreve(t){
   var a = document.getElementById('avisobreve');
   if (!a) { a = document.createElement('div'); a.id = 'avisobreve';
@@ -1104,6 +1125,7 @@ function avisoBreve(t){
 }
 
 function elegirGrupo(g){
+  revisarDia();   // V34
   enPortada = false;
   $('cabeza').style.display = '';
   trabado = true;                 /* siempre entra trabado */
@@ -1740,6 +1762,7 @@ function refrescarGrupos(seleccionar){
 
 /* --- Guardar ----------------------------------------------------------- */
 function alGuardar(){
+  revisarDia();   // V34
   if (enPanel) { guardarTutoria(); return; }
   if (dia.abierto) { guardarDiario(); return; }
   if (aio.abierto) { guardarAio(); return; }
@@ -2534,6 +2557,7 @@ function pintarNota(){
 /* --- Fotos del pizarron (V29) --------------------------------------------- */
 var foto = { abierto: false, lista: [], msg: '', autor: 'profesor', m: '', nota: '', limpiar: true, cola: 0, previas: {} };
 function abrirFoto(){
+  revisarDia();   // V34
   foto.abierto = true; foto.msg = '';
   ['lista','candado','panel','informe-vista','diario-vista','aio-vista','rev-vista','aula-vista','nota-vista'].forEach(function (id){ $(id).style.display = 'none'; });
   ['todos','borrar','tutorias','informe','diario','aio','revisar','aula','nota','guardar'].forEach(function (id){ $(id).style.display = 'none'; });
@@ -2607,6 +2631,7 @@ function prepararFoto(file, limpiar, listo, falla){
   img.src = url;
 }
 function subirFotos(files){
+  revisarDia();   // V34
   var al = padron.filter(function (a){ return a.m === foto.m; })[0];
   if (foto.autor === 'estudiante' && !al) { foto.msg = 'Elige al estudiante.'; pintarFoto(); return; }
   Array.prototype.forEach.call(files, function (file){
