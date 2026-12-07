@@ -1,6 +1,6 @@
 /* SIAEF_APP_SW_V1 — guarda la app en el teléfono para que abra al instante y sin señal.
    La versión cambia con cada construcción (construir_app.py). */
-var VERSION = 'SIAEF_PWA_UI_V34-ba4682d9', PREF = 'siaef-app' + '_esime' + '-', CACHE = PREF + VERSION, ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
+var VERSION = 'SIAEF_PWA_UI_V35-5721fa34', PREF = 'siaef-app' + '_esime' + '-', CACHE = PREF + VERSION, ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icono-192.png', './icono-512.png'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ARCHIVOS); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf(PREF) === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); }));

@@ -113,7 +113,12 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V34 (sobre SIAEF_PWA_UI_V33, SIAEF_PWA_UI_V32)
+  MARCA: SIAEF_PWA_UI_V35 (sobre SIAEF_PWA_UI_V34, SIAEF_PWA_UI_V33)
+
+  V35. FOTOS HORIZONTALES. La app va siempre vertical, asi que con el telefono
+  de lado la foto salia de lado (vertical, con el pizarron girado). Por
+  omision toda foto vertical se gira a horizontal: ↻ (a la derecha, lo comun
+  al voltear el telefono a la izquierda) o ↺; tambien «no girar». Se recuerda.
 
   V34. LA FECHA SE QUEDABA EN AYER. La app instalada no se recarga cada dia:
   la fecha se ponia al abrir y, si la app seguia viva al dia siguiente, las
@@ -2556,6 +2561,9 @@ function pintarNota(){
 
 /* --- Fotos del pizarron (V29) --------------------------------------------- */
 var foto = { abierto: false, lista: [], msg: '', autor: 'profesor', m: '', nota: '', limpiar: true, cola: 0, previas: {} };
+foto.giro = 'cw'; try { var g0 = localStorage.getItem('siaef_foto_giro'); if (g0 === 'ccw' || g0 === 'no') foto.giro = g0; } catch (e) {}   // V35
+function ponerGiro(g){ foto.giro = g; try { localStorage.setItem('siaef_foto_giro', g); } catch (e) {} }
+var GIRO_TXT = { cw: '↻ Horizontal', ccw: '↺ Horizontal', no: '▯ Sin girar' };
 function abrirFoto(){
   revisarDia();   // V34
   foto.abierto = true; foto.msg = '';
@@ -2618,9 +2626,12 @@ function prepararFoto(file, limpiar, listo, falla){
   img.onload = function (){
     try {
       var esc = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
-      var cv = document.createElement('canvas');
-      cv.width = Math.round(img.naturalWidth * esc); cv.height = Math.round(img.naturalHeight * esc);
-      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      var cv = document.createElement('canvas'), w0 = Math.round(img.naturalWidth * esc), h0 = Math.round(img.naturalHeight * esc);
+      var gira = foto.giro !== 'no' && h0 > w0 * 1.05;   // V35: vertical -> horizontal
+      cv.width = gira ? h0 : w0; cv.height = gira ? w0 : h0;
+      var g = cv.getContext('2d');
+      if (gira) { g.translate(cv.width / 2, cv.height / 2); g.rotate(foto.giro === 'ccw' ? -Math.PI / 2 : Math.PI / 2); g.drawImage(img, -w0 / 2, -h0 / 2, w0, h0); g.setTransform(1, 0, 0, 1, 0, 0); }
+      else g.drawImage(img, 0, 0, w0, h0);
       URL.revokeObjectURL(url);
       if (limpiar) limpiarPizarron(cv);
       var du = cv.toDataURL('image/jpeg', 0.82);
@@ -2657,6 +2668,8 @@ function pintarFoto(){
          return '<option value="' + esc(a.m) + '"' + (a.m === foto.m ? ' selected' : '') + '>' + esc(a.n) + '</option>'; }).join('') + '</select></label>' : '') + '</div>';
   h += '<div class="campos" style="margin-top:6px"><label style="flex:1 1 100%">Nota (opcional)<input type="text" id="fz-nota" placeholder="ejercicio 3, error común…" value="' + esc(foto.nota) + '"></label></div>';
   h += '<label class="sinav"><input type="checkbox" id="fz-limpia"' + (foto.limpiar ? ' checked' : '') + '> Limpiar pizarrón (fondo blanco, trazos marcados)</label>';
+  h += '<div class="sinav" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0">Fotos de lado: ' + ['cw', 'ccw', 'no'].map(function (k){
+    return '<button type="button" class="aulabtn" data-giro="' + k + '" style="padding:4px 9px;' + (foto.giro === k ? '' : 'background:#fff;color:inherit;border:1px solid #ccc;') + '">' + GIRO_TXT[k] + '</button>'; }).join('') + '</div>';   // V35
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
        (camaraRapidaDisponible() ? '<button class="aulabtn" id="fz-rapida" style="flex:1 1 100%;font-size:1.05rem;padding:12px">📸 Cámara rápida (fotos seguidas)</button>' : '') +
        '<label class="aulabtn" style="flex:1;text-align:center;cursor:pointer' + (camaraRapidaDisponible() ? ';background:#fff;color:inherit;border:1px solid #ccc' : '') + '">📷 ' + (camaraRapidaDisponible() ? 'Cámara del teléfono' : 'Tomar foto') + '<input type="file" id="fz-cam" accept="image/*" capture="environment" style="display:none"></label>' +
@@ -2674,6 +2687,7 @@ function pintarFoto(){
   if ($('fz-m')) $('fz-m').addEventListener('change', function (){ foto.m = this.value; });
   $('fz-nota').addEventListener('input', function (){ foto.nota = this.value; });
   $('fz-limpia').addEventListener('change', function (){ foto.limpiar = this.checked; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-giro]'), function (b){ b.addEventListener('click', function (){ ponerGiro(b.getAttribute('data-giro')); pintarFoto(); }); });   // V35
   if ($('fz-rapida')) $('fz-rapida').addEventListener('click', abrirCamara);
   ['fz-cam','fz-gal'].forEach(function (id){ $(id).addEventListener('change', function (){ if (this.files && this.files.length) subirFotos(this.files); this.value = ''; }); });
   Array.prototype.forEach.call($('foto-vista').querySelectorAll('button[data-id]'), function (x){
@@ -2710,6 +2724,7 @@ function abrirCamara(){
       '<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">' +
         '<button id="cam-luz" style="display:none;border:0;border-radius:14px;padding:6px 10px;background:#333;color:#fff">🔦</button>' +
         '<button id="cam-limpia" style="border:0;border-radius:14px;padding:6px 10px;background:#333;color:#fff;font-size:.8rem"></button>' +
+        '<button id="cam-giro" style="border:0;border-radius:14px;padding:6px 10px;background:#333;color:#fff;font-size:.8rem"></button>' +
         '<button id="cam-cuad" style="border:0;border-radius:14px;padding:6px 10px;background:#333;color:#fff;font-size:.8rem">▦</button></div>' +
     '</div>';
   document.body.appendChild(v);
@@ -2717,6 +2732,7 @@ function abrirCamara(){
   $('cam-x').addEventListener('click', cerrarCamara);
   $('cam-disparo').addEventListener('click', dispararCamara);
   $('cam-limpia').addEventListener('click', function (){ foto.limpiar = !foto.limpiar; pintarCamBotones(); });
+  $('cam-giro').addEventListener('click', function (){ ponerGiro({ cw: 'ccw', ccw: 'no', no: 'cw' }[foto.giro]); pintarCamBotones(); });   // V35
   $('cam-cuad').addEventListener('click', function (){ cam.cuadro = !cam.cuadro; acomodarGuia(); });
   $('cam-luz').addEventListener('click', function (){
     var t = cam.stream && cam.stream.getVideoTracks()[0]; if (!t) return;
@@ -2745,6 +2761,7 @@ function camMensaje(t){ if ($('cam-msg')) $('cam-msg').textContent = t || ''; }
 function pintarCamBotones(){
   if (!$('cam-vista')) return;
   $('cam-limpia').textContent = foto.limpiar ? '✨ Limpiar: sí' : '✨ Limpiar: no';
+  if ($('cam-giro')) $('cam-giro').textContent = GIRO_TXT[foto.giro];
   $('cam-luz').style.background = cam.linterna ? '#f5c518' : '#333'; $('cam-luz').style.color = cam.linterna ? '#000' : '#fff';
   var t = cam.n ? cam.n + ' tomada' + (cam.n > 1 ? 's' : '') : 'Toca para tomar';
   if (foto.cola > 0) t += ' · subiendo ' + foto.cola;
