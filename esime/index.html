@@ -113,7 +113,14 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V36 (sobre SIAEF_PWA_UI_V35, SIAEF_PWA_UI_V34)
+  MARCA: SIAEF_PWA_UI_V37 (sobre SIAEF_PWA_UI_V36, SIAEF_PWA_UI_V35)
+
+  V37. HOJAS DE RESPUESTA (examen en papel). Si sIAef abrio un examen para el
+  grupo (📝 Examen en papel → 📷 → 📱 Recibir del celular), la pantalla
+  «🃏 Tarjetas» ofrece «📝 Escanear hojas»: se leen hoja tras hoja; si una
+  tiene dudas (doble marca, marca debil) o no trae numero, se detiene y se
+  resuelve ahi mismo tocando la opcion sobre el recorte del renglon. Lo leido
+  va a la pestana Hojas y sIAef lo recibe. El lector es omr.js (incluido abajo).
 
   V36. TARJETAS DE RESPUESTA (tipo Plickers). Boton «🃏 Tarjetas» en una
   clase: muestra la pregunta abierta en la pizarra de sIAef y, en la app
@@ -2827,24 +2834,24 @@ function abrirTarj(){
   pedirTarj();
 }
 function cerrarTarj(){
-  pararTarj(); tj.abierto = false; $('tarj-vista').style.display = 'none'; $('tarj').textContent = '🃏 Tarjetas';
+  pararTarj(); pararHojas(); tj.abierto = false; $('tarj-vista').style.display = 'none'; $('tarj').textContent = '🃏 Tarjetas';
   $('h1').textContent = tituloGrupo(); $('lista').style.display = '';
   ['tutorias','informe','guardar'].forEach(function (id){ $(id).style.display = ''; });
   cargar();
 }
 function pedirTarj(){
-  google.script.run.withSuccessHandler(function (r){ tj.act = r && r.ok ? r : null; tj.leidas = (r && r.leidas) || {}; tj.msg = r && !r.ok ? r.mensaje : ''; pintarTarj(); })
+  google.script.run.withSuccessHandler(function (r){ tj.act = r && r.ok ? r : null; tj.leidas = (r && r.leidas) || {}; tj.msg = r && !r.ok ? r.mensaje : ''; hj.ex = (r && r.examen) || null; if (hj.ex) hj.leidas = hj.ex.leidas || {}; pintarTarj(); })
     .withFailureHandler(function (e){ tj.act = null; tj.msg = 'No se pudo leer: ' + (e && e.message ? e.message : e); pintarTarj(); })
     .api_tarjetas_activa($('grupo').value);
 }
 function pintarTarj(){
   var v = $('tarj-vista'); if (!v) return; var A = tj.act;
-  if (!A) { v.innerHTML = '<div class="chica" style="margin:8px 0">' + esc(tj.msg || 'No hay pregunta abierta.') + '</div>' +
-      '<div class="chica">En la pizarra: ❓ Pregunta bisagra → 🃏 → <b>📱 Recibir del celular</b>.</div><button class="mini" id="tj-otra" style="margin-top:10px">↻ Buscar de nuevo</button>';
-    $('tj-otra').addEventListener('click', pedirTarj); return; }
+  if (!A) { v.innerHTML = htmlHojasTel() + (hj.ex ? '' : '<div class="chica" style="margin:8px 0">' + esc(tj.msg || 'No hay pregunta abierta.') + '</div>' +
+      '<div class="chica">En la pizarra: ❓ Pregunta bisagra → 🃏 → <b>📱 Recibir del celular</b> (o 📝 Examen en papel → 📷 → 📱).</div>') + '<button class="mini" id="tj-otra" style="margin-top:10px">↻ Buscar de nuevo</button>';
+    $('tj-otra').addEventListener('click', pedirTarj); if ($('hj-esc')) $('hj-esc').addEventListener('click', escanearHojas); return; }
   var L = A.lista || [], n = L.length ? L.filter(function (a){ return tj.leidas[a[0]]; }).length : Object.keys(tj.leidas).length, falt = L.filter(function (a){ return !tj.leidas[a[0]]; });
   var porLetra = {}; Object.keys(tj.leidas).forEach(function (k){ var l = tj.leidas[k]; porLetra[l] = (porLetra[l] || 0) + 1; });
-  v.innerHTML = '<div style="font-weight:600;margin:6px 0">' + esc(A.pregunta || 'Pregunta') + '</div>' +
+  v.innerHTML = htmlHojasTel() + '<div style="font-weight:600;margin:6px 0">' + esc(A.pregunta || 'Pregunta') + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' + 'ABCDEF'.slice(0, A.nops).split('').map(function (l){ return '<span style="background:#eef3f8;border-radius:12px;padding:3px 10px">' + l + ': <b>' + (porLetra[l] || 0) + '</b></span>'; }).join('') + '</div>' +
     '<div style="font-size:1.1rem;font-weight:700">' + n + (L.length ? ' de ' + L.length : '') + ' leídas</div>' +
     (falt.length && falt.length <= 20 ? '<div class="chica" style="margin-top:4px">Faltan: ' + falt.map(function (a){ return a[0] + ' ' + esc(a[1]); }).join(', ') + '</div>' : '') +
@@ -2852,8 +2859,93 @@ function pintarTarj(){
     (camaraRapidaDisponible() ? '<button class="principal" id="tj-esc" style="margin-top:12px;width:100%">📷 Escanear tarjetas</button>' : '<div class="chica" style="margin-top:10px">Para escanear, usa la app instalada (botón 📲 en la portada).</div>') +
     '<button class="mini" id="tj-otra" style="margin-top:8px">↻ Actualizar</button>';
   if ($('tj-esc')) $('tj-esc').addEventListener('click', escanearTarj);
+  if ($('hj-esc')) $('hj-esc').addEventListener('click', escanearHojas);
   $('tj-otra').addEventListener('click', pedirTarj);
 }
+
+/* --- Hojas de respuesta de examenes en papel (V37) ------------------------- */
+var hj = { ex: null, leidas: {}, cola: [], fin: true, stream: null, prev: '', hechas: {}, pausa: false };
+function hjLista(){ return (hj.ex && hj.ex.lista) || []; }
+function hjNombre(n){ var a = hjLista().filter(function (x){ return String(x[0]) === String(n); })[0]; return a ? a[1] : ''; }
+function htmlHojasTel(){
+  if (!hj.ex) return ''; var L = hjLista(), n = Object.keys(hj.leidas).length, falt = L.filter(function (a){ return !hj.leidas[a[0]]; });
+  return '<div style="border:1px solid #d6dee8;border-radius:12px;padding:10px;margin:6px 0 12px;background:#f7fafc"><div style="font-weight:700">📝 ' + esc(hj.ex.titulo || 'Examen en papel') + '</div>' +
+    '<div style="margin-top:4px">' + n + (L.length ? ' de ' + L.length : '') + ' hojas leídas' + (hj.cola.length ? ' · ⏳ ' + hj.cola.length + ' por enviar' : '') + '</div>' +
+    (falt.length && falt.length <= 20 ? '<div class="chica" style="margin-top:2px">Faltan: ' + falt.map(function (a){ return a[0] + ' ' + esc(a[1]); }).join(', ') + '</div>' : '') +
+    (camaraRapidaDisponible() ? '<button class="principal" id="hj-esc" style="margin-top:10px;width:100%">📝 Escanear hojas</button>' : '<div class="chica" style="margin-top:8px">Para escanear, usa la app instalada (botón 📲 en la portada).</div>') + '</div>';
+}
+function enviarHojas(){
+  if (!hj.cola.length || !hj.ex || hj.enviando) return; var L = hj.cola.splice(0, hj.cola.length); hj.enviando = true;
+  google.script.run.withSuccessHandler(function (r){ hj.enviando = false; if (r && r.leidas) hj.leidas = r.leidas; marcarHojas(); })
+    .withFailureHandler(function (){ hj.enviando = false; hj.cola = L.concat(hj.cola); marcarHojas(); })
+    .api_hojas_enviar({ exid: hj.ex.exid, grupo: $('grupo').value, hojas: L });
+}
+function marcarHojas(msg){
+  var L = hjLista(), n = Object.keys(hj.leidas).length + hj.cola.filter(function (c){ return !hj.leidas[c[0]]; }).length;
+  if ($('hj-msg')) $('hj-msg').textContent = msg || (n + (L.length ? ' de ' + L.length : '') + ' hojas' + (hj.cola.length ? ' · ⏳ ' + hj.cola.length : ''));
+  if ($('hj-falta')) { var f = L.filter(function (a){ return !hj.leidas[a[0]] && !hj.cola.some(function (c){ return String(c[0]) === String(a[0]); }); }); $('hj-falta').textContent = f.length ? 'Faltan: ' + f.map(function (a){ return a[0] + ' ' + a[1]; }).join(', ') : (L.length ? '¡Todas leídas!' : ''); }
+}
+function hjGuardar(n, v, r, rev){
+  hj.cola = hj.cola.filter(function (c){ return String(c[0]) !== String(n); }); hj.cola.push([n, v, r, rev]); hj.leidas[n] = 1;
+  if (navigator.vibrate) try { navigator.vibrate(40); } catch (x) {}
+  marcarHojas('✓ ' + n + ' ' + hjNombre(n) + ' — siguiente hoja');
+}
+function hjRevisar(R){   // dudas u hoja sin numero: se resuelven aqui mismo
+  hj.pausa = true; var ex = { preguntas: hj.ex.preguntas }, resp = R.filas.map(function (f){ return f.r; }), P = hj.ex.preguntas;
+  var d = document.createElement('div'); d.id = 'hj-rev';
+  d.style.cssText = 'position:absolute;left:0;right:0;bottom:0;max-height:78%;overflow:auto;background:#fff;color:#222;border-radius:14px 14px 0 0;padding:12px 12px calc(14px + env(safe-area-inset-bottom));z-index:3';
+  var h = '<div style="font-weight:700;margin-bottom:6px">' + (R.n ? 'No. ' + R.n + ' ' + esc(hjNombre(R.n)) : 'Hoja sin número') + ' · versión ' + (R.v || 'A') + '</div>';
+  if (!R.n) h += '<div style="margin-bottom:8px">¿De quién es? <select id="hj-quien" style="font-size:1rem"><option value="">—</option>' + hjLista().map(function (a){ return '<option value="' + a[0] + '">' + a[0] + ' ' + esc(a[1]) + (hj.leidas[a[0]] ? ' ✓' : '') + '</option>'; }).join('') + '</select></div>';
+  R.filas.forEach(function (f, i){ if (!f.duda) return; var c = R.recorte(f.q, 520), p = P[i] || {};
+    h += '<div style="border:1px solid #f0b429;background:#fff8e1;border-radius:10px;padding:6px;margin-bottom:8px"><div><b>' + f.q + '</b> · ' + esc(f.duda) + '</div>' + (c ? '<img src="' + c.toDataURL('image/jpeg', 0.8) + '" style="width:100%;border-radius:6px;margin:4px 0">' : '') +
+      (p.t === 'num' ? '<input data-hq="' + i + '" value="' + esc(f.r) + '" inputmode="decimal" style="font-size:1.1rem;width:120px">'
+        : '<div style="display:flex;gap:6px;flex-wrap:wrap">' + 'ABCDEF'.slice(0, p.nop || 5).split('').concat(['']).map(function (l){ return '<button data-hq="' + i + '" data-l="' + l + '" style="min-width:44px;height:40px;border-radius:8px;border:1px solid #9aa;font-size:1rem;' + (f.r === l ? 'background:#2c4a6e;color:#fff' : 'background:#fff') + '">' + (l || '∅') + '</button>'; }).join('') + '</div>') + '</div>'; });
+  h += '<div style="display:flex;gap:8px"><button id="hj-ok" class="principal" style="flex:1">✓ Guardar y seguir</button><button id="hj-no" class="mini">Descartar</button></div>';
+  d.innerHTML = h; $('hj-cam').firstChild.appendChild(d);
+  d.addEventListener('click', function (ev){ var b = ev.target.closest('button[data-hq]'); if (!b) return; var i = +b.getAttribute('data-hq'); resp[i] = b.getAttribute('data-l');
+    Array.prototype.forEach.call(d.querySelectorAll('button[data-hq="' + i + '"]'), function (x){ var on = x === b; x.style.background = on ? '#2c4a6e' : '#fff'; x.style.color = on ? '#fff' : '#222'; }); });
+  d.addEventListener('change', function (ev){ var t = ev.target; if (t.hasAttribute('data-hq')) resp[+t.getAttribute('data-hq')] = t.value.trim().replace(',', '.'); });
+  $('hj-ok').addEventListener('click', function (){ var n = R.n || ($('hj-quien') && $('hj-quien').value); if (!n) { alert('Elige de quién es la hoja.'); return; }
+    hjGuardar(String(n), R.v || 'A', resp, true); d.remove(); hj.pausa = false; hj.prev = ''; });
+  $('hj-no').addEventListener('click', function (){ d.remove(); hj.pausa = false; hj.prev = ''; marcarHojas(); });
+}
+function escanearHojas(){
+  if ($('hj-cam') || !hj.ex) return; var O = window.SiaefOMR, ex = { preguntas: hj.ex.preguntas };
+  var d = document.createElement('div'); d.id = 'hj-cam';
+  d.style.cssText = 'position:fixed;inset:0;z-index:60;background:#000;color:#fff;display:flex;flex-direction:column';
+  d.innerHTML = '<div style="position:relative;flex:1;overflow:hidden"><video id="hj-v" autoplay playsinline muted style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video><canvas id="hj-ov" style="position:absolute;left:0;top:0;pointer-events:none"></canvas>' +
+    '<div id="hj-msg" style="position:absolute;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));text-align:center;font-size:1rem;font-weight:700;text-shadow:0 1px 3px #000"></div></div>' +
+    '<div style="display:flex;align-items:center;gap:12px;padding:12px 16px calc(14px + env(safe-area-inset-bottom))"><button id="hj-x" style="width:56px;height:56px;border-radius:50%;border:0;background:#333;color:#fff;font-size:1.4rem">✕</button>' +
+    '<div id="hj-falta" style="flex:1;font-size:.8rem;opacity:.85;max-height:3.6em;overflow:hidden"></div></div>';
+  document.body.appendChild(d); $('hj-x').addEventListener('click', function (){ pararHojas(); pintarTarj(); });
+  hj.fin = false; hj.prev = ''; hj.hechas = {}; hj.pausa = false; marcarHojas('Toda la hoja a la vista (las 4 esquinas)');
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }).then(function (st){
+    if (hj.fin) { st.getTracks().forEach(function (t){ t.stop(); }); return; }
+    hj.stream = st; var vid = $('hj-v'); vid.srcObject = st;
+    var t0 = st.getVideoTracks()[0], cap = t0.getCapabilities ? t0.getCapabilities() : {};
+    if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) t0.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function (){});
+    var ult = 0; hj.envio = setInterval(enviarHojas, 2000);
+    var paso = function (ts){ if (hj.fin) return; requestAnimationFrame(paso); if (hj.pausa || ts - ult < 300 || !vid.videoWidth) return; ult = ts;
+      var R = O.leer(vid, ex, { ancho: 1500 }), ov = $('hj-ov'), W = vid.clientWidth, H = vid.clientHeight, e = Math.min(W / vid.videoWidth, H / vid.videoHeight), ox = (W - vid.videoWidth * e) / 2, oy = (H - vid.videoHeight * e) / 2, k = R.w ? e * vid.videoWidth / R.w : e;
+      ov.width = W; ov.height = H; var g = ov.getContext('2d'); g.clearRect(0, 0, W, H); g.lineWidth = 3;
+      (R.marcas || []).forEach(function (m){ g.strokeStyle = m.n >= 97 ? '#2ecc71' : '#3fa9f5'; g.beginPath(); m.esq.forEach(function (p, i){ var x = ox + p[0] * k, y = oy + p[1] * k; if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); g.stroke(); });
+      if (!R.ok) { hj.prev = ''; return; }
+      var firma = (R.n || '?') + '|' + R.v + '|' + R.filas.map(function (f){ return f.r; }).join(',');
+      if (hj.hechas[firma]) return;
+      if (hj.prev !== firma) { hj.prev = firma; return; }   // dos lecturas iguales seguidas
+      hj.hechas[firma] = 1;
+      if (!R.n || R.filas.some(function (f){ return f.duda; })) { hjRevisar(R); return; }
+      hjGuardar(String(R.n), R.v || 'A', R.filas.map(function (f){ return f.r; }), false);
+    };
+    requestAnimationFrame(paso);
+  }).catch(function (e){ if ($('hj-msg')) $('hj-msg').textContent = 'No se pudo abrir la cámara: ' + (e && e.message ? e.message : e); });
+}
+function pararHojas(){
+  hj.fin = true; if (hj.envio) { clearInterval(hj.envio); hj.envio = null; } enviarHojas();
+  if (hj.stream) hj.stream.getTracks().forEach(function (t){ t.stop(); }); hj.stream = null;
+  var d = $('hj-cam'); if (d) d.remove();
+}
+document.addEventListener('visibilitychange', function (){ if (document.hidden && $('hj-cam')) { pararHojas(); pintarTarj(); } });
 function enviarTarj(){
   if (!tj.cola.length || !tj.act || tj.enviando) return; var L = tj.cola.splice(0, tj.cola.length); tj.enviando = true;
   google.script.run.withSuccessHandler(function (r){ tj.enviando = false; if (r && r.leidas) tj.leidas = r.leidas; marcarTarj(); })
@@ -2955,6 +3047,7 @@ arrancar();
     op = op || {}; var b = bitsDe(DIC[n - 1] || 0), cel = s / 7, x0 = cx - s / 2, y0 = cy - s / 2;
     ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(x0, y0, s, s); ctx.fillStyle = '#fff';
     for (var i = 0; i < 25; i++) if (!b[i]) ctx.fillRect(x0 + (1 + i % 5) * cel - 0.5, y0 + (1 + Math.floor(i / 5)) * cel - 0.5, cel + 1, cel + 1);
+    if (op.solo) { ctx.restore(); return; }   // solo el codigo (hojas de examen)
     var fs = s * 0.1, d = s / 2 + cel * 1.35;
     [[0, 0, -d], [Math.PI / 2, d, 0], [Math.PI, 0, d], [-Math.PI / 2, -d, 0]].forEach(function (p, k) {   // A arriba, B derecha, C abajo, D izquierda (cada una se lee derecha cuando queda arriba)
       ctx.save(); ctx.translate(cx + p[1], cy + p[2]); ctx.rotate(p[0]); ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -3036,13 +3129,14 @@ arrancar();
         if (px > 0 && osc[p - 1] && !lab[p - 1]) { lab[p - 1] = nl; pila[top++] = p - 1; } if (px < w - 1 && osc[p + 1] && !lab[p + 1]) { lab[p + 1] = nl; pila[top++] = p + 1; }
         if (py > 0 && osc[p - w] && !lab[p - w]) { lab[p - w] = nl; pila[top++] = p - w; } if (py < h - 1 && osc[p + w] && !lab[p + w]) { lab[p + w] = nl; pila[top++] = p + w; } }
       var bw = maxx - minx + 1, bh = maxy - miny + 1;
-      if (bw < 14 || bh < 14 || bw > w * 0.95 || bh > h * 0.95 || bw / bh > 3 || bh / bw > 3) continue;
+      if (bw < (detectar.min || 14) || bh < (detectar.min || 14) || bw > w * 0.95 || bh > h * 0.95 || bw / bh > 3 || bh / bw > 3) continue;
       var llen = area / (bw * bh); if (llen < 0.2 || llen > 0.92) continue;
       var pt = function (q) { return [q % w + 0.5, Math.floor(q / w) + 0.5]; };
       var cands = [[pt(P.smin), pt(P.dmax), pt(P.smax), pt(P.dmin)], [pt(P.ymin), pt(P.xmax), pt(P.ymax), pt(P.xmin)]];   // derecho / en rombo
       for (var ci = 0; ci < 2; ci++) { var q = cands[ci], bits = leerCuad(g, w, h, q); if (!bits) continue; var id = identificar(bits); if (!id) continue;
-        if (vistos[id.n]) break; vistos[id.n] = 1;
         var cxq = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cyq = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
+        if ((vistos[id.n] || []).some(function (c0) { return Math.hypot(c0[0] - cxq, c0[1] - cyq) < Math.max(bw, bh); })) break;   // el mismo codigo puede salir dos veces en la pagina (hojas de examen), no en el mismo lugar
+        (vistos[id.n] = vistos[id.n] || []).push([cxq, cyq]);
         // la letra: el lado de la tarjeta que quedo arriba en la imagen
         var lados = [[q[0], q[1]], [q[1], q[2]], [q[2], q[3]], [q[3], q[0]]], arriba = 0, ym = 1e9;   // lados de la imagen leida: 0 arriba,1 der,2 abajo,3 izq
         lados.forEach(function (L, j) { var my = (L[0][1] + L[1][1]) / 2; if (my < ym) { ym = my; arriba = j; } });
@@ -3059,11 +3153,185 @@ arrancar();
     var T = detectar(aGris(c.getImageData(0, 0, w, h).data, w, h), w, h);
     return { tarjetas: T, k: k, w: w, h: h };
   }
-  var API = { DIC: DIC, LETRAS: LETRAS, bits: bitsDe, girar: girar, dibujar: dibujar, paginas: paginas, imprimir: imprimir, detectar: detectar, detectarImagen: detectarImagen, aGris: aGris, identificar: identificar, max: DIC.length };
+  function homografia4(src, dst) {   // 4 puntos cualesquiera -> 4 puntos (para las hojas de examen)
+    var A = [], B = [];
+    for (var i = 0; i < 4; i++) { var u = src[i][0], v = src[i][1], x = dst[i][0], y = dst[i][1];
+      A.push([u, v, 1, 0, 0, 0, -u * x, -v * x]); B.push(x); A.push([0, 0, 0, u, v, 1, -u * y, -v * y]); B.push(y); }
+    for (var c = 0; c < 8; c++) { var p = c; for (var r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      var t = A[c]; A[c] = A[p]; A[p] = t; var tb = B[c]; B[c] = B[p]; B[p] = tb; if (Math.abs(A[c][c]) < 1e-12) return null;
+      for (var r2 = 0; r2 < 8; r2++) if (r2 !== c) { var f = A[r2][c] / A[c][c]; for (var k = c; k < 8; k++) A[r2][k] -= f * A[c][k]; B[r2] -= f * B[c]; } }
+    var h = []; for (var i2 = 0; i2 < 8; i2++) h.push(B[i2] / A[i2][i2]);
+    return function (u, v) { var z = h[6] * u + h[7] * v + 1; return [(h[0] * u + h[1] * v + h[2]) / z, (h[3] * u + h[4] * v + h[5]) / z]; };
+  }
+  var API = { homografia4: homografia4, DIC: DIC, LETRAS: LETRAS, bits: bitsDe, girar: girar, dibujar: dibujar, paginas: paginas, imprimir: imprimir, detectar: detectar, detectarImagen: detectarImagen, aGris: aGris, identificar: identificar, max: DIC.length };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else raiz.SiaefTarjetas = API;
 })(typeof window !== 'undefined' ? window : this);
 
 /* TARJETAS_JS_FIN */</script>
+<script>/* OMR_JS_INICIO (copia de www/omr.js; la pone movil/construir_app.py) */
+/* sIAef — hojas de respuesta para examenes en papel (SIAEF_OMR_V1, 4.220.0).
+   Tipo EvalBee / GradeCam, con una idea tomada de las tarjetas: cada renglon de preguntas lleva su propio codigo
+   (ancla local), ademas de las cuatro esquinas. Asi se calibra renglon por renglon: aguanta hojas dobladas o
+   curvas, fotos inclinadas y fotos parciales. La hoja es personal (nombre, numero y version impresos y en codigo).
+   Usa tarjetas.js (los mismos codigos). Medidas en mm de una hoja carta (215.9 x 279.4).
+   Codigos: esquinas 97 (sup. izq.), 98 (sup. der.), 99 (inf. der.), 100 (inf. izq.); estudiante = su numero de
+   tarjeta (1-90); version = 91 + (0 = A ... 5 = F); renglon = numero de la pregunta. */
+(function (raiz) {
+  'use strict';
+  var T = function () { return raiz.SiaefTarjetas; };
+  var W = 215.9, H = 279.4, LET = 'ABCDEF', ESQ = [97, 98, 99, 100], CODV = 91;
+  var M = { esq: 13, id: 11, fila: 6.2, rh: 9, bub: 6.2, sep: 8.4, numH: 6.6, numSep: 7.6, numR: 2.6 };
+
+  /* ---- plantilla: donde va cada cosa (mm) ---- */
+  function plantilla(ex) {
+    var P = { W: W, H: H, esquinas: [[16.5, 16.5], [W - 16.5, 16.5], [W - 16.5, H - 16.5], [16.5, H - 16.5]], id: [W - 52, 39], ver: [W - 34, 39], filas: [] };
+    var y0 = 60, y1 = H - 27, nc = 3, cw = (W - 20) / nc, col = 0, y = y0, preg = ex.preguntas || [];
+    preg.forEach(function (pq, i) {
+      var q = i + 1, alto = pq.t === 'num' ? M.rh + 10 * M.numH + 2 : M.rh;
+      if (y + alto > y1) { col++; y = y0; } if (col >= nc) { P.lleno = true; return; }
+      var cx = 10 + col * cw, f = { q: q, t: pq.t || 'op', marca: [cx + 4, y + M.rh / 2], num: [cx + 9.5, y + M.rh / 2], burbujas: [] };
+      if (f.t === 'num') {
+        var dig = Math.max(1, Math.min(5, pq.dig || 3)), x0 = cx + 18, j = 0;
+        f.cols = [];
+        if (pq.signo) { f.cols.push({ tipo: 'signo', b: [{ c: [x0, y + M.rh + M.numH * 0.5], r: M.numR, v: '-' }] }); j = 1; }
+        for (var d = 0; d < dig; d++) { var colb = []; for (var k = 0; k < 10; k++) colb.push({ c: [x0 + (j + d) * M.numSep, y + M.rh + M.numH * (k + 0.5)], r: M.numR, v: String(k) }); f.cols.push({ tipo: 'dig', b: colb }); }
+        f.cajas = f.cols.map(function (c) { return c.b[0].c[0]; }); f.dec = Math.max(0, Math.min(dig - 1, pq.dec || 0)); f.signo = !!pq.signo;
+      } else { var nop = Math.max(2, Math.min(6, pq.nop || 5)); for (var k2 = 0; k2 < nop; k2++) f.burbujas.push({ c: [cx + 19 + k2 * M.sep, y + M.rh / 2], r: M.bub / 2, v: LET[k2] }); }
+      P.filas.push(f); y += alto + 0.5;
+    });
+    return P;
+  }
+
+  /* ---- dibujar una hoja (canvas, 200 dpi) ---- */
+  function hoja(ex, al, op) {
+    op = op || {}; var dpi = op.dpi || 200, k = dpi / 25.4, cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+    var g = cv.getContext('2d'), P = plantilla(ex), X = function (v) { return v * k; }, v = al.v || 'A';
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    P.esquinas.forEach(function (c, i) { T().dibujar(g, X(c[0]), X(c[1]), X(M.esq), ESQ[i], { solo: true }); });
+    if (al.n) T().dibujar(g, X(P.id[0]), X(P.id[1]), X(M.id), al.n, { solo: true });
+    T().dibujar(g, X(P.ver[0]), X(P.ver[1]), X(M.id), CODV + LET.indexOf(v), { solo: true });
+    var txt = function (t, x, y, tam, peso, col, al2) { g.font = (peso || '400') + ' ' + X(tam) + 'px "Segoe UI",Arial,sans-serif'; g.fillStyle = col || '#111'; g.textAlign = al2 || 'left'; g.textBaseline = 'middle'; g.fillText(t, X(x), X(y)); };
+    txt(String(ex.titulo || 'Examen').slice(0, 60), W / 2, 15, 5, '700', '#111', 'center');
+    txt(String(op.sub || '').slice(0, 80), W / 2, 22, 3.2, '400', '#555', 'center');
+    txt('Nombre: ' + (al.nombre || '_______________________________________'), 12, 32, 3.8, '600');
+    txt('No. ' + (al.n || '___') + '    Versión ' + v + (op.grupo ? '    Grupo ' + op.grupo : '') + (op.fecha ? '    ' + op.fecha : ''), 12, 39.5, 3.4, '400');
+    txt('Firma: ______________________', 12, 47, 3.2, '400', '#555');
+    txt('No.', P.id[0], 30.5, 2.4, '400', '#777', 'center'); txt('Versión', P.ver[0], 30.5, 2.4, '400', '#777', 'center');
+    txt('Rellena por completo un círculo por pregunta con pluma o lápiz oscuro. Para cambiar una respuesta, borra bien. No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center');
+    P.filas.forEach(function (f) {
+      T().dibujar(g, X(f.marca[0]), X(f.marca[1]), X(M.fila), f.q, { solo: true });
+      txt(f.q + '.', f.num[0], f.num[1], 3.3, '700', '#111');
+      var circ = function (b, et) { g.beginPath(); g.arc(X(b.c[0]), X(b.c[1]), X(b.r), 0, Math.PI * 2); g.strokeStyle = '#8a8a8a'; g.lineWidth = X(0.25); g.stroke(); txt(et, b.c[0], b.c[1] + 0.1, b.r * 1.05, '600', '#b5b5b5', 'center'); };
+      if (f.t === 'num') {
+        f.cols.forEach(function (c, j) { if (c.tipo === 'signo') { circ(c.b[0], '−'); return; } c.b.forEach(function (b) { circ(b, b.v); }); });
+        var dj = f.cols.length - f.dec; if (f.dec) { var xm = (f.cols[dj - 1].b[0].c[0] + f.cols[dj].b[0].c[0]) / 2; txt('.', xm, f.cols[dj].b[9].c[1] + 3.2, 6, '700', '#111', 'center'); }
+        g.strokeStyle = '#ccc'; g.lineWidth = X(0.2); g.strokeRect(X(f.cols[0].b[0].c[0] - 3.4), X(f.marca[1] + 2.2), X((f.cols.length - 1) * M.numSep + 6.8), X(10 * M.numH + 1.5));
+        txt('(número' + (f.signo ? ', − si es negativo' : '') + (f.dec ? ', ' + f.dec + ' decimal' + (f.dec > 1 ? 'es' : '') : '') + ')', f.num[0] + 8, f.num[1], 2.3, '400', '#888');
+      } else f.burbujas.forEach(function (b) { circ(b, b.v); });
+    });
+    txt('sIAef · hoja de respuestas' + (ex.id ? ' · ' + ex.id : ''), W / 2, H - 9, 2.4, '400', '#999', 'center');
+    if (P.lleno) txt('⚠ No caben todas las preguntas en una hoja', W / 2, H - 21, 4, '700', '#c1121f', 'center');
+    return cv;
+  }
+  function imprimir(ex, alumnos, op) {   // una hoja por estudiante (y version), ventana lista para imprimir
+    var w = window.open('', '_blank'); if (!w) return false; op = op || {};
+    var hojas = alumnos.map(function (a) { return hoja(ex, a, op).toDataURL('image/png'); });
+    w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Hojas de respuesta</title><style>@page{size:letter;margin:0}body{margin:0}img{display:block;width:8.5in;height:11in;page-break-after:always}.no{font:15px system-ui;padding:12px;background:#fff8e1}@media print{.no{display:none}}</style></head><body>' +
+      '<div class="no">📝 ' + hojas.length + ' hojas. Imprime en tamaño carta, al 100 % (sin «ajustar a la página»). <button onclick="print()">Imprimir</button></div>' +
+      hojas.map(function (u) { return '<img src="' + u + '">'; }).join('') + '</body></html>');
+    w.document.close(); return true;
+  }
+
+  /* ---- leer una hoja ---- */
+  function gris(fuente, ancho) {
+    var vw = fuente.videoWidth || fuente.naturalWidth || fuente.width, vh = fuente.videoHeight || fuente.naturalHeight || fuente.height;
+    var k = Math.min(1, (ancho || 1700) / Math.max(vw, vh * 0.78)), w = Math.round(vw * k), h = Math.round(vh * k), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    var c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(fuente, 0, 0, w, h);
+    return { g: T().aGris(c.getImageData(0, 0, w, h).data, w, h), w: w, h: h, cv: cv };
+  }
+  function leer(fuente, ex, op) {
+    op = op || {}; var G = gris(fuente, op.ancho), P = plantilla(ex), Tj = T(); Tj.detectar.min = 10;
+    var marcas = Tj.detectar(G.g, G.w, G.h); Tj.detectar.min = 14;
+    var esq = ESQ.map(function (id) { return marcas.filter(function (m) { return m.n === id; })[0] || null; }), nE = esq.filter(Boolean).length;
+    if (nE < 3) return { ok: false, motivo: 'faltan esquinas', esquinas: nE, marcas: marcas, w: G.w, h: G.h };
+    var src = [], dst = [];
+    esq.forEach(function (m, i) { if (m) { src.push(P.esquinas[i]); dst.push([m.cx, m.cy]); } });
+    if (nE === 3) {   // la cuarta, por paralelogramo
+      var falta = esq.indexOf(null), o = [(falta + 1) % 4, (falta + 2) % 4, (falta + 3) % 4], a = esq[o[0]], b = esq[o[1]], c = esq[o[2]];
+      src.push(P.esquinas[falta]); dst.push([a.cx + c.cx - b.cx, a.cy + c.cy - b.cy]);
+    }
+    var Hm = Tj.homografia4(src, dst); if (!Hm) return { ok: false, motivo: 'esquinas raras', esquinas: nE };
+    var p0 = Hm(0, 0), p1 = Hm(10, 0), esc = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / 10;   // px por mm
+    var cerca = function (pt, tol, filtro) { var mejor = null, dm = tol; marcas.forEach(function (m) { if (filtro && !filtro(m)) return; var d = Math.hypot(m.cx - pt[0], m.cy - pt[1]); if (d < dm) { dm = d; mejor = m; } }); return mejor; };
+    var mid = cerca(Hm(P.id[0], P.id[1]), M.id * esc, function (m) { return m.n <= 90; }), mv = cerca(Hm(P.ver[0], P.ver[1]), M.id * esc, function (m) { return m.n >= CODV && m.n < CODV + 6; });
+    var g = G.g, w = G.w, h = G.h;
+    var media = function (x, y, r) { var s = 0, n = 0, st = Math.max(1, r / 4); for (var dy = -r; dy <= r; dy += st) for (var dx = -r; dx <= r; dx += st) { if (dx * dx + dy * dy > r * r) continue; var xi = Math.round(x + dx), yi = Math.round(y + dy); if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue; s += g[yi * w + xi]; n++; } return n ? s / n : 255; };
+    var blanco = function (x, y, r) { var v = []; for (var a = 0; a < 16; a++) { var an = a / 16 * Math.PI * 2, rr = r * 1.32; var xi = Math.round(x + Math.cos(an) * rr), yi = Math.round(y + Math.sin(an) * rr); if (xi >= 0 && yi >= 0 && xi < w && yi < h) v.push(g[yi * w + xi]); } v.sort(function (p, q) { return p - q; }); return v.length ? v[Math.floor(v.length * 0.75)] : 255; };
+    var filas = [], anclas = 0, puntos = [];
+    var leerB = function (b, d) { var c = Hm(b.c[0], b.c[1]), x = c[0] + d[0], y = c[1] + d[1], r = b.r * esc, wt = blanco(x, y, r), m = media(x, y, r * 0.6); puntos.push([x, y, r]); return Math.max(0, Math.min(1, (wt - m) / Math.max(40, wt))); };
+    var decide = function (F, vals) {
+      var ix = F.map(function (f, i) { return i; }).sort(function (a, b) { return F[b] - F[a]; }), f1 = F[ix[0]], f2 = F.length > 1 ? F[ix[1]] : 0;
+      if (f1 < 0.26) return { r: '', duda: null };
+      if (f2 >= 0.26 && f2 > f1 * 0.6) return { r: vals[ix[0]], duda: 'doble' };
+      if (f1 < 0.36) return { r: vals[ix[0]], duda: 'débil' };
+      return { r: vals[ix[0]], duda: null };
+    };
+    P.filas.forEach(function (f) {
+      var pm = Hm(f.marca[0], f.marca[1]), m = cerca(pm, 4.5 * esc, function (x) { return x.n === f.q; }), d = m ? [m.cx - pm[0], m.cy - pm[1]] : [0, 0]; if (m) anclas++;
+      if (f.t === 'num') {
+        var txt = '', dudas = [], fills = [];
+        f.cols.forEach(function (c, j) { var F = c.b.map(function (b) { return leerB(b, d); }); fills.push(F);
+          if (c.tipo === 'signo') { if (F[0] > 0.36) txt += '-'; else if (F[0] > 0.26) dudas.push('signo'); return; }
+          var r = decide(F, c.b.map(function (b) { return b.v; })); if (r.duda) dudas.push('columna ' + (j + 1) + ': ' + r.duda); txt += r.r === '' ? ' ' : r.r; });
+        var s = txt.replace('-', ''), neg = txt.indexOf('-') >= 0, nd = s.trim(); var val = '';
+        if (nd) { var dig = s.replace(/^ +/, '').replace(/ /g, '0'); if (f.dec) dig = dig.length > f.dec ? dig.slice(0, -f.dec) + '.' + dig.slice(-f.dec) : '0.' + ('0000' + dig).slice(-f.dec); val = (neg ? '-' : '') + String(+dig); }
+        filas.push({ q: f.q, t: 'num', r: val, duda: dudas.length ? dudas.join('; ') : null, fills: fills, ancla: !!m });
+      } else {
+        var F2 = f.burbujas.map(function (b) { return leerB(b, d); }), r2 = decide(F2, f.burbujas.map(function (b) { return b.v; }));
+        filas.push({ q: f.q, t: 'op', r: r2.r, duda: r2.duda, fills: F2, ancla: !!m });
+      }
+    });
+    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, anclas: anclas, esquinas: nE, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
+    res.recorte = function (q, ancho) {   // imagen del renglon q, enderezada (para revisar una duda)
+      var f = P.filas[q - 1]; if (!f) return null; var y0 = f.marca[1] - M.rh / 2 - 0.5, y1 = f.t === 'num' ? f.marca[1] + M.rh / 2 + 10 * M.numH + 3 : f.marca[1] + M.rh / 2 + 0.5, x0 = f.marca[0] - 4, x1 = x0 + (W - 20) / 3;
+      var ow = ancho || 320, oh = Math.round(ow * (y1 - y0) / (x1 - x0)), c2 = document.createElement('canvas'); c2.width = ow; c2.height = oh;
+      var src = G.cv.getContext('2d').getImageData(0, 0, w, h).data, cx2 = c2.getContext('2d'), out = cx2.createImageData(ow, oh);
+      for (var yy = 0; yy < oh; yy++) for (var xx = 0; xx < ow; xx++) { var pt = Hm(x0 + (x1 - x0) * xx / ow, y0 + (y1 - y0) * yy / oh), xi = Math.round(pt[0]), yi = Math.round(pt[1]), o = (yy * ow + xx) * 4;
+        if (xi < 0 || yi < 0 || xi >= w || yi >= h) { out.data[o] = out.data[o + 1] = out.data[o + 2] = 200; } else { var si = (yi * w + xi) * 4; out.data[o] = src[si]; out.data[o + 1] = src[si + 1]; out.data[o + 2] = src[si + 2]; } out.data[o + 3] = 255; }
+      cx2.putImageData(out, 0, 0); return c2;
+    };
+    return res;
+  }
+
+  /* ---- calificar ---- */
+  function calificar(ex, v, filas) {
+    var cl = (ex.claves || {})[v || 'A'] || (ex.claves || {}).A || [], pts = ex.puntos || [], er = (ex.errores || {})[v || 'A'] || [], tot = 0, obt = 0, ac = 0, det = [];
+    (ex.preguntas || []).forEach(function (pq, i) {
+      var f = (filas || [])[i] || { r: '' }, k = cl[i], p = +(pts[i] == null ? 1 : pts[i]) || 0, ok = false;
+      if (k == null || k === '') { det.push({ q: i + 1, r: f.r, ok: null, clave: '' }); return; }
+      tot += p;
+      if (pq.t === 'num') { var tol = +(pq.tol || 0), a = parseFloat(f.r), b = parseFloat(k); ok = f.r !== '' && isFinite(a) && Math.abs(a - b) <= tol + 1e-9; }
+      else ok = f.r !== '' && String(k).split('').indexOf(f.r) >= 0;   // «AC» = dos correctas
+      if (ok) { obt += p; ac++; }
+      det.push({ q: i + 1, r: f.r, ok: ok, clave: k, err: !ok && f.r && er[i] ? (er[i][f.r] || '') : '' });
+    });
+    return { aciertos: ac, puntos: obt, total: tot, pct: tot ? Math.round(obt / tot * 1000) / 10 : 0, detalle: det };
+  }
+  /* ---- clave desde un banco de preguntas (.md de sIAef: «* A) correcta», «B) … {error: …}») ---- */
+  function deBanco(md) {
+    var bloques = String(md || '').replace(/\r/g, '').split(/\n---\n/), out = { preguntas: [], clave: [], errores: [] };
+    bloques.forEach(function (b) {
+      var L = b.split('\n'), ops = [], err = {}, cl = '';
+      L.forEach(function (l) { var m = /^\s*(\*?)\s*([A-F])\)\s+(.*)$/.exec(l); if (!m) return; ops.push(m[2]); if (m[1]) cl += m[2]; var e = /\{\s*error\s*:\s*([^}]*)\}/i.exec(m[3]); if (e) err[m[2]] = e[1].trim(); });
+      if (ops.length >= 2 && cl) { out.preguntas.push({ t: 'op', nop: ops.length }); out.clave.push(cl); out.errores.push(err); }
+    });
+    return out;
+  }
+  var API = { plantilla: plantilla, hoja: hoja, imprimir: imprimir, leer: leer, calificar: calificar, deBanco: deBanco, LET: LET, M: M };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API; else raiz.SiaefOMR = API;
+})(typeof window !== 'undefined' ? window : this);
+
+/* OMR_JS_FIN */</script>
 <script>/* V26 */ try { if (window.self !== window.top && window.innerWidth < 760) document.body.classList.add('con-aviso-google'); } catch (e) { document.body.classList.add('con-aviso-google'); }</script>
 </body>
 </html>
