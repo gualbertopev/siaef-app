@@ -113,7 +113,11 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V40 (sobre SIAEF_PWA_UI_V39, SIAEF_PWA_UI_V38)
+  MARCA: SIAEF_PWA_UI_V41 (sobre SIAEF_PWA_UI_V40, SIAEF_PWA_UI_V39)
+
+  V41. CUADRITO PARA CORREGIR: si el estudiante escribio a mano la letra
+  correcta en el cuadrito de una pregunta, la hoja se detiene y se ve el
+  renglon para tocar la letra que escribio.
 
   V40. CORRECCIONES en la hoja de respuestas (el estudiante pone el numero de la
   pregunta y la respuesta nueva al pie): las lee omr.js; si una correccion
@@ -2894,7 +2898,7 @@ function hjAviso(tipo, txt, sub){   // V38: aviso grande y de color sobre la cam
   b.style.display = 'block'; b.style.background = c; b.innerHTML = '<div style="font-size:1.5rem;font-weight:800;line-height:1.2">' + esc(txt) + '</div>' + (sub ? '<div style="font-size:.9rem;margin-top:2px">' + esc(sub) + '</div>' : '');
   clearTimeout(b._t); if (tipo === 'ok') b._t = setTimeout(function (){ b.style.display = 'none'; }, 2600);
 }
-function hjEx(){ var pl = hj.ex.preguntas; return Array.isArray(pl) ? { preguntas: pl } : { preguntas: (pl && pl.preguntas) || [], correcciones: (pl && pl.correcciones) || 0, corrFormato: (pl && pl.corrFormato) || '' }; }   // V40: la plantilla trae tambien la zona de correcciones
+function hjEx(){ var pl = hj.ex.preguntas; return Array.isArray(pl) ? { preguntas: pl } : { preguntas: (pl && pl.preguntas) || [], correcciones: (pl && pl.correcciones) || 0, corrFormato: (pl && pl.corrFormato) || '', cuadro: !!(pl && pl.cuadro) }; }   // V40: la plantilla trae tambien la zona de correcciones
 function hjLista(){ return (hj.ex && hj.ex.lista) || []; }
 function hjNombre(n){ var a = hjLista().filter(function (x){ return String(x[0]) === String(n); })[0]; return a ? a[1] : ''; }
 function htmlHojasTel(){
@@ -2929,8 +2933,8 @@ function hjRevisar(R){   // dudas u hoja sin numero: se resuelven aqui mismo
   var h = '<div style="font-weight:700;margin-bottom:6px">⏸ ' + (R.n ? 'No. ' + R.n + ' ' + esc(hjNombre(R.n)) : 'Hoja sin número') + ' · versión ' + (R.v || 'A') + ' <span style="font-weight:400;color:#9a5b00">— no se lee otra hoja hasta resolver esta</span></div>';
   if (desc) h += '<div style="margin-bottom:8px">¿De quién es? <select id="hj-quien" style="font-size:1rem"><option value="">—</option>' + hjLista().map(function (a){ return '<option value="' + a[0] + '">' + a[0] + ' ' + esc(a[1]) + (hj.leidas[a[0]] ? ' ✓' : '') + '</option>'; }).join('') + '</select></div>';
   (R.corrMal || []).forEach(function (cm){ var c = R.recorteCorr && R.recorteCorr(cm.k, 560); h += '<div style="border:1px solid #f0b429;background:#fff8e1;border-radius:10px;padding:6px;margin-bottom:8px"><div><b>Corrección C' + cm.k + '</b> · ' + esc(cm.duda) + '</div>' + (c ? '<img src="' + c.toDataURL('image/jpeg', 0.8) + '" style="width:100%;border-radius:6px;margin:4px 0">' : '') + '<div style="font-size:.8rem;color:#666">Si hace falta, corrige la pregunta en la computadora.</div></div>'; });
-  R.filas.forEach(function (f, i){ if (!f.duda) return; var c = /^corrección C(\d)/.test(f.duda) && R.recorteCorr ? R.recorteCorr(+RegExp.$1, 560) : R.recorte(f.q, 520), p = P[i] || {};
-    h += '<div style="border:1px solid #f0b429;background:#fff8e1;border-radius:10px;padding:6px;margin-bottom:8px"><div><b>' + f.q + '</b> · ' + esc(f.duda) + '</div>' + (c ? '<img src="' + c.toDataURL('image/jpeg', 0.8) + '" style="width:100%;border-radius:6px;margin:4px 0">' : '') +
+  R.filas.forEach(function (f, i){ if (!f.duda && !f.pide) return; var c = /^corrección C(\d)/.test(f.duda) && R.recorteCorr ? R.recorteCorr(+RegExp.$1, 560) : R.recorte(f.q, 520), p = P[i] || {};
+    h += '<div style="border:1px solid #f0b429;background:#fff8e1;border-radius:10px;padding:6px;margin-bottom:8px"><div><b>' + f.q + '</b> · ' + esc(f.duda || ("✍ pidió corregir: mira la letra del cuadrito" + (f.dudaOrig ? " (" + f.dudaOrig + ")" : ""))) + '</div>' + (c ? '<img src="' + c.toDataURL('image/jpeg', 0.8) + '" style="width:100%;border-radius:6px;margin:4px 0">' : '') +
       (p.t === 'num' ? '<input data-hq="' + i + '" value="' + esc(f.r) + '" inputmode="decimal" style="font-size:1.1rem;width:120px">'
         : '<div style="display:flex;gap:6px;flex-wrap:wrap">' + 'ABCDEF'.slice(0, p.nop || 5).split('').concat(['']).map(function (l){ return '<button data-hq="' + i + '" data-l="' + l + '" style="min-width:44px;height:40px;border-radius:8px;border:1px solid #9aa;font-size:1rem;' + (f.r === l ? 'background:#2c4a6e;color:#fff' : 'background:#fff') + '">' + (l || '∅') + '</button>'; }).join('') + '</div>') + '</div>'; });
   h += '<div style="display:flex;gap:8px"><button id="hj-ok" class="principal" style="flex:1">✓ Guardar y seguir</button><button id="hj-no" class="mini">Descartar</button></div>';
@@ -2975,7 +2979,7 @@ function escanearHojas(){
       if (hj.buf.length < 3) return;
       R = O.combinar(ex, hj.buf); hj.buf = []; hj.llave = llave; hj.visto = ts;
       if (!R.n && hj.asignadas[R.v + '|' + R.filas.map(function (f){ return f.r; }).join(',')]) { marcarHojas('✓ Esa hoja ya se asignó: pon la siguiente'); return; }
-      if (!R.n || (hjLista().length && !hjNombre(R.n)) || (R.corrMal || []).length || R.filas.some(function (f){ return f.duda; })) { hjRevisar(R); return; }
+      if (!R.n || (hjLista().length && !hjNombre(R.n)) || (R.corrMal || []).length || R.filas.some(function (f){ return f.duda || f.pide; })) { hjRevisar(R); return; }
       hjGuardar(String(R.n), R.v || 'A', R.filas.map(function (f){ return f.r; }), false);
     };
     requestAnimationFrame(paso);
@@ -3221,13 +3225,15 @@ arrancar();
   'use strict';
   var T = function () { return raiz.SiaefTarjetas; };
   var W = 215.9, H = 279.4, LET = 'ABCDEF', ESQ = [97, 98, 99, 100], CODV = 91;
-  var M = { esq: 13, id: 11, fila: 6.2, rh: 9, bub: 6.2, sep: 8.4, numH: 6.6, numSep: 7.6, numR: 2.6, cH: 9.5, cSep: 6.6, cR: 2.6 }, CODC = 81;
+  var M = { caja: 5.6, esq: 13, id: 11, fila: 6.2, rh: 9, bub: 6.2, sep: 8.4, numH: 6.6, numSep: 7.6, numR: 2.6, cH: 9.5, cSep: 6.6, cR: 2.6 }, CODC = 81;
 
   /* ---- plantilla: donde va cada cosa (mm) ---- */
   function plantilla(ex) {
     var P = { W: W, H: H, esquinas: [[16.5, 16.5], [W - 16.5, 16.5], [W - 16.5, H - 16.5], [16.5, H - 16.5]], id: [W - 52, 39], ver: [W - 34, 39], filas: [] };
     // SIAEF_OMR_CORRECCIONES_V1: al pie, renglones para corregir (pregunta en dos digitos + respuesta nueva); codigos 81, 82…
-    var nCorr = Math.max(0, Math.min(5, +ex.correcciones || 0)), altoC = nCorr ? 8 + nCorr * M.cH : 0;
+    // 4.225.0: formato «marcar» = el estudiante solo rellena EN CUALES se equivoco (y escribe a un lado la letra buena); el calificador corrige
+    var marcar = ex.corrFormato === 'marcar' && (+ex.correcciones || 0) > 0, porLinea = 26;
+    var nCorr = marcar ? Math.ceil((ex.preguntas || []).length / porLinea) : Math.max(0, Math.min(5, +ex.correcciones || 0)), altoC = nCorr ? 8 + nCorr * M.cH : 0;
     var y0 = 60, y1 = H - 27 - altoC, nc = 3, cw = (W - 20) / nc, col = 0, y = y0, preg = ex.preguntas || [];
     P.corr = [];
     if (nCorr) {
@@ -3236,9 +3242,14 @@ arrancar();
       // 4.224.0: formato «lista» = un circulo por cada numero de pregunta (1…N), si caben en el renglon; si no, decenas y unidades.
       // Los examenes de antes no traen corrFormato: siguen con decenas y unidades (asi coinciden con lo ya impreso).
       var opX = W - 13 - nopMax * M.cSep, sepL = Math.min(M.cSep, (opX - 9 - 30) / Math.max(1, preg.length - 1));
-      P.corrModo = ex.corrFormato === 'lista' && sepL >= 5.4 ? 'lista' : 'du';
+      P.corrModo = marcar ? 'marcar' : ex.corrFormato === 'lista' && sepL >= 5.4 ? 'lista' : 'du';
       for (var kc = 0; kc < nCorr; kc++) {
         var yc = y1 + 9.5 + kc * M.cH + M.cH / 2, cc = { k: kc, cod: CODC + kc, marca: [14, yc], y: yc, dec: [], uni: [], op: [], preg: [] }, xb = 30;
+        if (marcar) {
+          var q0 = kc * porLinea + 1, q1 = Math.min(preg.length, q0 + porLinea - 1), sepM = Math.min(M.cSep, (W - 16 - 30) / porLinea);
+          for (var qm = q0; qm <= q1; qm++) cc.preg.push({ c: [30 + (qm - q0) * sepM, yc], r: Math.min(M.cR, sepM * 0.41), v: String(qm) });
+          cc.grupos = [cc.preg]; cc.marcar = true; P.corr.push(cc); continue;
+        }
         if (P.corrModo === 'lista') {
           var rL = Math.min(M.cR, sepL * 0.41);
           for (var qn = 1; qn <= preg.length; qn++) cc.preg.push({ c: [30 + (qn - 1) * sepL, yc], r: rL, v: String(qn) });
@@ -3265,7 +3276,8 @@ arrancar();
         for (var d = 0; d < dig; d++) { var colb = []; for (var k = 0; k < 10; k++) colb.push({ c: [x0 + (j + d) * M.numSep, y + M.rh + M.numH * (k + 0.5)], r: M.numR, v: String(k) }); f.cols.push({ tipo: 'dig', b: colb }); }
         f.cajas = f.cols.map(function (c) { return c.b[0].c[0]; }); f.dec = Math.max(0, Math.min(dig - 1, pq.dec || 0)); f.signo = !!pq.signo;
         f.marca2 = [cx + 4, y + M.rh + M.numH * 9.5];   // segunda ancla abajo: la columna de digitos es larga
-      } else { var nop = Math.max(2, Math.min(6, pq.nop || 5)); for (var k2 = 0; k2 < nop; k2++) f.burbujas.push({ c: [cx + 19 + k2 * M.sep, y + M.rh / 2], r: M.bub / 2, v: LET[k2] }); }
+      } else { var nop = Math.max(2, Math.min(6, pq.nop || 5)); for (var k2 = 0; k2 < nop; k2++) f.burbujas.push({ c: [cx + 19 + k2 * M.sep, y + M.rh / 2], r: M.bub / 2, v: LET[k2] });
+        if (ex.cuadro && nop <= 5) f.caja = [cx + 60.3, y + M.rh / 2]; }   // SIAEF_OMR_CUADRITO_V1: el estudiante escribe ahi la letra correcta
       P.filas.push(f); y += alto + 0.5;
     });
     return P;
@@ -3286,12 +3298,16 @@ arrancar();
     txt('No. ' + (al.n || '___') + '    Versión ' + v + (op.grupo ? '    Grupo ' + op.grupo : '') + (op.fecha ? '    ' + op.fecha : ''), 12, 39.5, 3.4, '400');
     txt('Firma: ______________________', 12, 47, 3.2, '400', '#555');
     txt('No.', P.id[0], 30.5, 2.4, '400', '#777', 'center'); txt('Versión', P.ver[0], 30.5, 2.4, '400', '#777', 'center');
+    if (ex.cuadro) txt('Rellena un círculo por pregunta (pluma negra o azul). ¿Te equivocaste? NO taches: escribe la letra correcta en el cuadrito punteado de esa pregunta.', W / 2, 54, 2.7, '400', '#444', 'center'); else
     txt(P.corr.length ? 'Rellena por completo un círculo por pregunta (pluma negra o azul). Si te equivocas, NO taches: usa CORRECCIONES al pie. No escribas sobre los cuadros negros.'
       : 'Rellena por completo un círculo por pregunta con pluma o lápiz oscuro. Para cambiar una respuesta, borra bien. No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center');
     if (P.corr.length) {
       var zc = P.zonaC; g.strokeStyle = '#555'; g.lineWidth = X(0.35); g.setLineDash([X(1.2), X(0.8)]); g.strokeRect(X(zc[0]), X(zc[1]), X(zc[2] - zc[0]), X(zc[3] - zc[1])); g.setLineDash([]);
       var lista = P.corrModo === 'lista', c0 = P.corr[0];
-      if (lista) {
+      if (P.corrModo === 'marcar') {
+        txt('¿TE EQUIVOCASTE? Rellena aquí el número de cada pregunta en la que te equivocaste y escribe la letra correcta a la derecha de ese renglón', zc[0] + 3, zc[1] + 3.6, 2.5, '700', '#222');
+        txt('Me equivoqué en:', 30 - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555');
+      } else if (lista) {
         txt('CORRECCIONES — si te equivocaste: rellena el número de la pregunta y la respuesta nueva', zc[0] + 3, zc[1] + 3.6, 2.6, '700', '#222');
         var ejq = Math.min(7, P.filas.length);
         txt('Ej.: cambiar la ' + ejq + ' a B → rellena ' + ejq + ' y B', zc[2] - 3, zc[1] + 3.6, 2.4, '600', '#2c4a6e', 'right');
@@ -3306,7 +3322,7 @@ arrancar();
         T().dibujar(g, X(cc.marca[0]), X(cc.marca[1]), X(M.fila), cc.cod, { solo: true });
         txt('C' + (cc.k + 1), 20, cc.y, 2.8, '700', '#333');
         cc.dec.concat(cc.uni, cc.preg, cc.op).forEach(function (b) { g.beginPath(); g.arc(X(b.c[0]), X(b.c[1]), X(b.r), 0, Math.PI * 2); g.strokeStyle = '#8a8a8a'; g.lineWidth = X(0.25); g.stroke(); txt(b.v, b.c[0], b.c[1] + 0.1, b.r * 1.05, '600', '#b5b5b5', 'center'); });
-        g.strokeStyle = '#ddd'; g.lineWidth = X(0.2); (lista ? [cc.xOp - 5.6] : [cc.xUni - 4.8, cc.xOp - 5.6]).forEach(function (xs) { g.beginPath(); g.moveTo(X(xs), X(cc.y - 3.4)); g.lineTo(X(xs), X(cc.y + 3.4)); g.stroke(); });
+        g.strokeStyle = '#ddd'; g.lineWidth = X(0.2); (cc.marcar ? [] : lista ? [cc.xOp - 5.6] : [cc.xUni - 4.8, cc.xOp - 5.6]).forEach(function (xs) { g.beginPath(); g.moveTo(X(xs), X(cc.y - 3.4)); g.lineTo(X(xs), X(cc.y + 3.4)); g.stroke(); });
       });
     }
     P.filas.forEach(function (f) {
@@ -3319,7 +3335,8 @@ arrancar();
         var dj = f.cols.length - f.dec; if (f.dec) { var xm = (f.cols[dj - 1].b[0].c[0] + f.cols[dj].b[0].c[0]) / 2; txt('.', xm, f.cols[dj].b[9].c[1] + 3.2, 6, '700', '#111', 'center'); }
         g.strokeStyle = '#ccc'; g.lineWidth = X(0.2); g.strokeRect(X(f.cols[0].b[0].c[0] - 3.4), X(f.marca[1] + 2.2), X((f.cols.length - 1) * M.numSep + 6.8), X(10 * M.numH + 1.5));
         txt('(número' + (f.signo ? ', − si es negativo' : '') + (f.dec ? ', ' + f.dec + ' decimal' + (f.dec > 1 ? 'es' : '') : '') + ')', f.num[0] + 8, f.num[1], 2.3, '400', '#888');
-      } else f.burbujas.forEach(function (b) { circ(b, b.v); });
+      } else { f.burbujas.forEach(function (b) { circ(b, b.v); });
+        if (f.caja) { var lc = M.caja; g.strokeStyle = '#6f7f99'; g.lineWidth = X(0.3); g.setLineDash([X(0.9), X(0.6)]); g.strokeRect(X(f.caja[0] - lc / 2), X(f.caja[1] - lc / 2), X(lc), X(lc)); g.setLineDash([]); } }
     });
     txt('sIAef · hoja de respuestas' + (ex.id ? ' · ' + ex.id : ''), W / 2, H - 9, 2.4, '400', '#999', 'center');
     if (P.lleno) txt('⚠ No caben todas las preguntas en una hoja', W / 2, H - 21, 4, '700', '#c1121f', 'center');
@@ -3376,14 +3393,17 @@ arrancar();
         if (nd) { var dig = s.replace(/^ +/, '').replace(/ /g, '0'); if (f.dec) dig = dig.length > f.dec ? dig.slice(0, -f.dec) + '.' + dig.slice(-f.dec) : '0.' + ('0000' + dig).slice(-f.dec); val = (neg ? '-' : '') + String(+dig); }
         filas.push({ q: f.q, t: 'num', r: val, duda: dudas.length ? dudas.join('; ') : null, fills: fills, ancla: !!m });
       } else {
-        var r2 = decide(lect[i].F, f.burbujas.map(function (b) { return b.v; }));
-        filas.push({ q: f.q, t: 'op', r: r2.r, duda: r2.duda, fills: lect[i].F, ancla: !!m });
+        var r2 = decide(lect[i].F, f.burbujas.map(function (b) { return b.v; })), pide = f.caja && (lect[i].T || 0) > 0.05;
+        // SIAEF_OMR_CUADRITO_V1: con algo escrito en el cuadrito, la pregunta va a «corregir a mano» (no es una duda que detenga el escaneo)
+        filas.push({ q: f.q, t: 'op', r: r2.r, duda: pide ? null : r2.duda, pide: pide || undefined, dudaOrig: pide ? r2.duda : undefined, fills: lect[i].F, tinta: lect[i].T, ancla: !!m });
       }
     });
     // SIAEF_OMR_CORRECCIONES_V1: cada correccion completa reemplaza la respuesta de su pregunta
     var correcciones = [], vistas = {};
+    var marcadas = {};
     (P.corr || []).forEach(function (cc, k) {
       var F = (corrF || [])[k]; if (!F) return;
+      if (cc.marcar) { cc.preg.forEach(function (b, i) { var f0 = F[0][i]; if (f0 >= U0) marcadas[+b.v] = f0 < U1 ? 'débil' : 'si'; }); return; }
       var vals = function (gr) { return gr.map(function (b) { return b.v; }); }, lst = cc.preg && cc.preg.length;
       var dd = lst ? { r: '', duda: null } : decide(F[0], vals(cc.dec)), uu = lst ? decide(F[0], vals(cc.preg)) : decide(F[1], vals(cc.uni)), oo = decide(F[lst ? 1 : 2], vals(cc.op));
       if (!dd.r && !uu.r && !oo.r) return;   // sin usar
@@ -3398,12 +3418,16 @@ arrancar();
       if (prob.length) c.duda = prob.join('; ');
       correcciones.push(c);
     });
+    Object.keys(marcadas).forEach(function (q) {   // «me equivoque en…»: el calificador decide (mira lo que escribio a un lado)
+      var f = filas[q - 1]; if (!f) return; f.marcada = true;
+      f.duda = 'el estudiante marcó que se equivocó' + (marcadas[q] === 'débil' ? ' (marca débil)' : '') + ': mira la letra que escribió a un lado';
+    });
     correcciones.forEach(function (c) {
       if (!c.q || !filas[c.q - 1]) return; var f = filas[c.q - 1];
       if (c.duda) { f.duda = 'corrección C' + c.k + ': ' + c.duda; return; }
       f.antes = f.r + (f.duda === 'doble' ? ' (doble)' : ''); f.r = c.r; f.duda = null; f.corr = c.k;
     });
-    return { filas: filas, umbral: { ref: ref, vacio: U0, debil: U1 }, correcciones: correcciones, corrMal: correcciones.filter(function (c) { return c.duda && !c.q; }) };
+    return { filas: filas, umbral: { ref: ref, vacio: U0, debil: U1 }, marcadas: Object.keys(marcadas).map(Number), correcciones: correcciones, corrMal: correcciones.filter(function (c) { return c.duda && !c.q; }) };
   }
   /* ---- varias lecturas de la misma hoja (cuadros de la camara): se promedian los rellenos y se decide una vez.
      Quita el ruido de un cuadro movido o con reflejo. La primera lectura da todo lo demas (recorte, numero). ---- */
@@ -3412,7 +3436,8 @@ arrancar();
     var P = plantilla(ex), base = rs[rs.length - 1];
     var prom = function (k) { return rs.reduce(function (s0, r) { return s0 + k(r); }, 0) / rs.length; };
     var lect = base.lect.map(function (L, i) { return { m: rs.some(function (r) { return r.lect[i].m; }),
-      F: Array.isArray(L.F[0]) ? L.F.map(function (col, j) { return col.map(function (x, k) { return prom(function (r) { return r.lect[i].F[j][k]; }); }); }) : L.F.map(function (x, k) { return prom(function (r) { return r.lect[i].F[k]; }); }) }; });
+      F: Array.isArray(L.F[0]) ? L.F.map(function (col, j) { return col.map(function (x, k) { return prom(function (r) { return r.lect[i].F[j][k]; }); }); }) : L.F.map(function (x, k) { return prom(function (r) { return r.lect[i].F[k]; }); }),
+      T: L.T == null ? undefined : prom(function (r) { return r.lect[i].T || 0; }) }; });
     var corrF = (base.corrF || []).map(function (G0, k) { return G0.map(function (gr, j) { return gr.map(function (x, i) { return prom(function (r) { return ((r.corrF || [])[k] || [])[j] ? r.corrF[k][j][i] : x; }); }); }); });
     var out = resolver(P, lect, corrF), o = {}; Object.keys(base).forEach(function (k) { o[k] = base[k]; });
     o.filas = out.filas; o.umbral = out.umbral; o.correcciones = out.correcciones; o.corrMal = out.corrMal; o.lect = lect; o.corrF = corrF; o.cuadros = rs.length; return o;
@@ -3462,14 +3487,21 @@ arrancar();
     var resid = pares.map(function (pq) { var z = Hm(pq[0][0], pq[0][1]); return [pq[0][0], pq[0][1], pq[1][0] - z[0], pq[1][1] - z[1]]; });
     var corr = function (u, v) { var sw = 0, sx = 0, sy = 0; for (var i = 0; i < resid.length; i++) { var R0 = resid[i], dd = (R0[0] - u) * (R0[0] - u) + (R0[1] - v) * (R0[1] - v) + 9, wgt = 1 / (dd * dd); sw += wgt; sx += wgt * R0[2]; sy += wgt * R0[3]; } return sw ? [sx / sw, sy / sw] : [0, 0]; };
     var leerB = function (b, d) { var c = Hm(b.c[0], b.c[1]), e0 = corr(b.c[0], b.c[1]), x = c[0] + e0[0], y = c[1] + e0[1], r = b.r * esc, wt = blanco(x, y, r), m = media(x, y, r * 0.6); puntos.push([x, y, r]); return Math.max(0, Math.min(1, (wt - m) / Math.max(40, wt))); };
+    var tintaCaja = function (cj) {   // fraccion de la parte interior del cuadrito con trazo (letra escrita a mano)
+      var c = Hm(cj[0], cj[1]), e0 = corr(cj[0], cj[1]), x = c[0] + e0[0], y = c[1] + e0[1], hb = (M.caja / 2 - 0.9) * esc, wt = blanco(x, y, M.caja / 2 * esc * 1.25 / 1.32), umb = wt * 0.62, n = 0, osc = 0, st = Math.max(1, hb / 8);
+      for (var yy = -hb; yy <= hb; yy += st) for (var xx = -hb; xx <= hb; xx += st) { var xi = Math.round(x + xx), yi = Math.round(y + yy); if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue; n++; if (g[yi * w + xi] < umb) osc++; }
+      return n ? osc / n : 0;
+    };
     // 1a pasada: el relleno de todas las burbujas (con la correccion de cada renglon)
     var lect = P.filas.map(function (f) {
       var pm = Hm(f.marca[0], f.marca[1]), m = cerca(pm, 6 * esc, function (x) { return x.n === f.q; }), d = null; if (m) anclas++;
-      return { m: m, F: f.t === 'num' ? f.cols.map(function (c) { return c.b.map(function (b) { return leerB(b, d); }); }) : f.burbujas.map(function (b) { return leerB(b, d); }) };
+      var o = { m: m, F: f.t === 'num' ? f.cols.map(function (c) { return c.b.map(function (b) { return leerB(b, d); }); }) : f.burbujas.map(function (b) { return leerB(b, d); }) };
+      if (f.caja) o.T = tintaCaja(f.caja);
+      return o;
     });
     var corrF = (P.corr || []).map(function (cc) { return cc.grupos.map(function (grupo) { return grupo.map(function (b) { return leerB(b); }); }); });
-    var out = resolver(P, lect.map(function (L) { return { m: !!L.m, F: L.F }; }), corrF); filas = out.filas;
-    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, correcciones: out.correcciones, corrMal: out.corrMal, corrF: corrF, anclas: anclas, esquinas: nE, umbral: out.umbral, lect: lect.map(function (L) { return { m: !!L.m, F: L.F }; }), filasN: P.filas.length, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
+    var out = resolver(P, lect.map(function (L) { return { m: !!L.m, F: L.F, T: L.T }; }), corrF); filas = out.filas;
+    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, correcciones: out.correcciones, corrMal: out.corrMal, corrF: corrF, anclas: anclas, esquinas: nE, umbral: out.umbral, lect: lect.map(function (L) { return { m: !!L.m, F: L.F, T: L.T }; }), filasN: P.filas.length, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
     var recorteMM = function (x0, y0, x1, y1, ancho) {   // un rectangulo de la hoja (mm), enderezado
       var ow = ancho || 320, oh = Math.round(ow * (y1 - y0) / (x1 - x0)), c2 = document.createElement('canvas'); c2.width = ow; c2.height = oh;
       var src = G.cv.getContext('2d').getImageData(0, 0, w, h).data, cx2 = c2.getContext('2d'), out = cx2.createImageData(ow, oh);
