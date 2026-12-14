@@ -3279,7 +3279,9 @@ arrancar();
       : 'Rellena por completo un círculo por pregunta con pluma o lápiz oscuro. Para cambiar una respuesta, borra bien. No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center');
     if (P.corr.length) {
       var zc = P.zonaC; g.strokeStyle = '#555'; g.lineWidth = X(0.35); g.setLineDash([X(1.2), X(0.8)]); g.strokeRect(X(zc[0]), X(zc[1]), X(zc[2] - zc[0]), X(zc[3] - zc[1])); g.setLineDash([]);
-      txt('CORRECCIONES — solo si te equivocaste: rellena el número de la pregunta y la respuesta nueva (reemplaza la del renglón)', zc[0] + 3, zc[1] + 3.6, 2.7, '700', '#222');
+      txt('CORRECCIONES — si te equivocaste: número de la pregunta (decenas y unidades) y la respuesta nueva', zc[0] + 3, zc[1] + 3.6, 2.6, '700', '#222');
+      var ej = P.filas.length >= 13 ? [13, '1', '3'] : [7, '0', '7'];   // un ejemplo a la derecha
+      txt('Ej.: cambiar la ' + ej[0] + ' a B → decenas ' + ej[1] + ', unidades ' + ej[2] + ', B', zc[2] - 3, zc[1] + 3.6, 2.4, '600', '#2c4a6e', 'right');
       var c0 = P.corr[0]; txt('Pregunta: decenas', 30 - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('unidades', c0.xUni - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('Respuesta nueva', c0.xOp - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555');
       P.corr.forEach(function (cc) {
         T().dibujar(g, X(cc.marca[0]), X(cc.marca[1]), X(M.fila), cc.cod, { solo: true });
