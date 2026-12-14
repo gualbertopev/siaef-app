@@ -113,7 +113,12 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V41 (sobre SIAEF_PWA_UI_V40, SIAEF_PWA_UI_V39)
+  MARCA: SIAEF_PWA_UI_V42 (sobre SIAEF_PWA_UI_V41, SIAEF_PWA_UI_V40)
+
+  V42. Hojas de respuesta en media carta, tercio y cuarto (y con circulos
+  grandes o encabezado con instrucciones): la plantilla del examen trae el
+  formato y el lector (omr.js) se ajusta. Preguntas abiertas que califica el
+  profesor (0 a 5 puntos).
 
   V41. CUADRITO PARA CORREGIR: si el estudiante escribio a mano la letra
   correcta en el cuadrito de una pregunta, la hoja se detiene y se ve el
@@ -2898,7 +2903,7 @@ function hjAviso(tipo, txt, sub){   // V38: aviso grande y de color sobre la cam
   b.style.display = 'block'; b.style.background = c; b.innerHTML = '<div style="font-size:1.5rem;font-weight:800;line-height:1.2">' + esc(txt) + '</div>' + (sub ? '<div style="font-size:.9rem;margin-top:2px">' + esc(sub) + '</div>' : '');
   clearTimeout(b._t); if (tipo === 'ok') b._t = setTimeout(function (){ b.style.display = 'none'; }, 2600);
 }
-function hjEx(){ var pl = hj.ex.preguntas; return Array.isArray(pl) ? { preguntas: pl } : { preguntas: (pl && pl.preguntas) || [], correcciones: (pl && pl.correcciones) || 0, corrFormato: (pl && pl.corrFormato) || '', cuadro: !!(pl && pl.cuadro) }; }   // V40: la plantilla trae tambien la zona de correcciones
+function hjEx(){ var pl = hj.ex.preguntas; return Array.isArray(pl) ? { preguntas: pl } : { preguntas: (pl && pl.preguntas) || [], correcciones: (pl && pl.correcciones) || 0, corrFormato: (pl && pl.corrFormato) || '', cuadro: !!(pl && pl.cuadro), formato: (pl && pl.formato) || 'carta', grandes: !!(pl && pl.grandes), encabezado: (pl && pl.encabezado) || null }; }   // V40: la plantilla trae tambien la zona de correcciones
 function hjLista(){ return (hj.ex && hj.ex.lista) || []; }
 function hjNombre(n){ var a = hjLista().filter(function (x){ return String(x[0]) === String(n); })[0]; return a ? a[1] : ''; }
 function htmlHojasTel(){
@@ -3226,15 +3231,38 @@ arrancar();
   var T = function () { return raiz.SiaefTarjetas; };
   var W = 215.9, H = 279.4, LET = 'ABCDEF', ESQ = [97, 98, 99, 100], CODV = 91;
   var M = { caja: 5.6, esq: 13, id: 11, fila: 6.2, rh: 9, bub: 6.2, sep: 8.4, numH: 6.6, numSep: 7.6, numR: 2.6, cH: 9.5, cSep: 6.6, cR: 2.6 }, CODC = 81;
+  // SIAEF_OMR_FORMATOS_V1 (4.226.0): media carta (2 por pagina), tercio (3) y cuarto (4). No se encoge la hoja:
+  // se reacomoda con los mismos circulos y codigos. Cada tira es una hoja completa (sus 4 esquinas, numero y version).
+  var FMT = { carta: { W: 215.9, H: 279.4, por: 1, nombre: 'carta' }, media: { W: 215.9, H: 139.7, por: 2, nombre: 'media carta' },
+              tercio: { W: 215.9, H: 93.13, por: 3, nombre: 'tercio de carta' }, cuarto: { W: 107.95, H: 139.7, por: 4, nombre: 'cuarto de carta' } };
+  var AUTO = ['cuarto', 'tercio', 'media', 'carta'];
+  var LUGAR = { carta: [[0, 0]], media: [[0, 0], [0, 139.7]], tercio: [[0, 0], [0, 93.13], [0, 186.27]], cuarto: [[0, 0], [107.95, 0], [0, 139.7], [107.95, 139.7]] };
+  function encLineas(ex, chico) {   // texto extra del encabezado en renglones (por numero de letras: igual en la computadora y el telefono)
+    var t = String((ex.encabezado || {}).texto || '').trim(); if (!t) return [];
+    var max = chico ? 95 : 120, out = [];
+    t.split(/\n/).forEach(function (par) { var l = ''; par.split(/\s+/).forEach(function (w0) { if (!w0) return; if ((l + ' ' + w0).trim().length > max) { if (l) out.push(l); l = w0; } else l = (l + ' ' + w0).trim(); }); if (l) out.push(l); });
+    return out.slice(0, chico ? 2 : 3);
+  }
 
   /* ---- plantilla: donde va cada cosa (mm) ---- */
   function plantilla(ex) {
-    var P = { W: W, H: H, esquinas: [[16.5, 16.5], [W - 16.5, 16.5], [W - 16.5, H - 16.5], [16.5, H - 16.5]], id: [W - 52, 39], ver: [W - 34, 39], filas: [] };
+    var fmt = ex.formato || 'carta';
+    if (fmt === 'auto') { fmt = 'carta'; for (var i = 0; i < AUTO.length; i++) if (!armar(ex, AUTO[i], 1).lleno) { fmt = AUTO[i]; break; } }
+    if (!FMT[fmt]) fmt = 'carta';
+    if (ex.grandes && fmt !== 'cuarto') { var Pg = armar(ex, fmt, 1.25); if (!Pg.lleno) return Pg; }   // circulos mas grandes si caben
+    return armar(ex, fmt, 1);
+  }
+  function armar(ex, fmt, s) {
+    var D = FMT[fmt], W = D.W, H = D.H, chico = fmt !== 'carta', Mx = {}, enc = encLineas(ex, chico);
+    Object.keys(M).forEach(function (k) { Mx[k] = M[k]; }); ['rh', 'bub', 'sep', 'fila', 'caja'].forEach(function (k) { Mx[k] = M[k] * s; });
+    var P = { fmt: fmt, por: D.por, W: W, H: H, s: s, M: Mx, chico: chico, enc: enc, esqT: chico ? 11 : 13, idT: chico ? 10 : 11, filas: [], espacios: [],
+      esquinas: chico ? [[15, 15], [W - 15, 15], [W - 15, H - 15], [15, H - 15]] : [[16.5, 16.5], [W - 16.5, 16.5], [W - 16.5, H - 16.5], [16.5, H - 16.5]],
+      id: !chico ? [W - 52, 39] : fmt === 'cuarto' ? [W - 16, 33] : [W - 47, 16], ver: !chico ? [W - 34, 39] : fmt === 'cuarto' ? [W - 16, 47] : [W - 33, 16] };
     // SIAEF_OMR_CORRECCIONES_V1: al pie, renglones para corregir (pregunta en dos digitos + respuesta nueva); codigos 81, 82…
-    // 4.225.0: formato «marcar» = el estudiante solo rellena EN CUALES se equivoco (y escribe a un lado la letra buena); el calificador corrige
-    var marcar = ex.corrFormato === 'marcar' && (+ex.correcciones || 0) > 0, porLinea = 26;
-    var nCorr = marcar ? Math.ceil((ex.preguntas || []).length / porLinea) : Math.max(0, Math.min(5, +ex.correcciones || 0)), altoC = nCorr ? 8 + nCorr * M.cH : 0;
-    var y0 = 60, y1 = H - 27 - altoC, nc = 3, cw = (W - 20) / nc, col = 0, y = y0, preg = ex.preguntas || [];
+    var marcar = ex.corrFormato === 'marcar' && (+ex.correcciones || 0) > 0, porLinea = 26, sinZona = fmt === 'cuarto' || ex.cuadro;
+    var nCorr = sinZona ? 0 : marcar ? Math.ceil((ex.preguntas || []).length / porLinea) : Math.max(0, Math.min(5, +ex.correcciones || 0)), altoC = nCorr ? 8 + nCorr * M.cH : 0;
+    var y0 = chico ? 26 + (fmt === 'cuarto' ? 3 : 0) + enc.length * 3.2 : 60 + enc.length * 4, y1 = (chico ? H - 22 : H - 27) - altoC, cw = 65.3 * s, nc = Math.max(1, Math.floor((W - 20 + 0.01) / cw)), col = 0, y = y0, preg = ex.preguntas || [];
+    P.cw = cw; P.y0 = y0; P.y1 = y1;
     P.corr = [];
     if (nCorr) {
       var nopMax = Math.max(2, Math.min(6, Math.max.apply(null, preg.map(function (pq) { return pq.t === 'num' ? 2 : (pq.nop || 5); }).concat([2])))), decMax = Math.min(6, Math.floor(preg.length / 10));
@@ -3266,41 +3294,65 @@ arrancar();
       }
     }
     preg.forEach(function (pq, i) {
-      var q = i + 1, alto = pq.t === 'num' ? M.rh + 10 * M.numH + 2 : M.rh;
+      var q = i + 1, alto = pq.t === 'num' ? Mx.rh + 10 * M.numH + 2 : Mx.rh;
       if (y + alto > y1) { col++; y = y0; } if (col >= nc) { P.lleno = true; return; }
-      var cx = 10 + col * cw, f = { q: q, t: pq.t || 'op', marca: [cx + 4, y + M.rh / 2], num: [cx + 9.5, y + M.rh / 2], burbujas: [] };
+      var cx = 10 + col * cw, f = { q: q, t: pq.t || 'op', marca: [cx + 4 * s, y + Mx.rh / 2], num: [cx + 9.5 * s, y + Mx.rh / 2], burbujas: [], col: col };
       if (f.t === 'num') {
-        var dig = Math.max(1, Math.min(5, pq.dig || 3)), x0 = cx + 18, j = 0;
+        var dig = Math.max(1, Math.min(5, pq.dig || 3)), x0 = cx + 18 * s, j = 0;
         f.cols = [];
-        if (pq.signo) { f.cols.push({ tipo: 'signo', b: [{ c: [x0, y + M.rh + M.numH * 0.5], r: M.numR, v: '-' }] }); j = 1; }
-        for (var d = 0; d < dig; d++) { var colb = []; for (var k = 0; k < 10; k++) colb.push({ c: [x0 + (j + d) * M.numSep, y + M.rh + M.numH * (k + 0.5)], r: M.numR, v: String(k) }); f.cols.push({ tipo: 'dig', b: colb }); }
+        if (pq.signo) { f.cols.push({ tipo: 'signo', b: [{ c: [x0, y + Mx.rh + M.numH * 0.5], r: M.numR, v: '-' }] }); j = 1; }
+        for (var d = 0; d < dig; d++) { var colb = []; for (var k = 0; k < 10; k++) colb.push({ c: [x0 + (j + d) * M.numSep, y + Mx.rh + M.numH * (k + 0.5)], r: M.numR, v: String(k) }); f.cols.push({ tipo: 'dig', b: colb }); }
         f.cajas = f.cols.map(function (c) { return c.b[0].c[0]; }); f.dec = Math.max(0, Math.min(dig - 1, pq.dec || 0)); f.signo = !!pq.signo;
-        f.marca2 = [cx + 4, y + M.rh + M.numH * 9.5];   // segunda ancla abajo: la columna de digitos es larga
-      } else { var nop = Math.max(2, Math.min(6, pq.nop || 5)); for (var k2 = 0; k2 < nop; k2++) f.burbujas.push({ c: [cx + 19 + k2 * M.sep, y + M.rh / 2], r: M.bub / 2, v: LET[k2] });
-        if (ex.cuadro && nop <= 5) f.caja = [cx + 60.3, y + M.rh / 2]; }   // SIAEF_OMR_CUADRITO_V1: el estudiante escribe ahi la letra correcta
+        f.marca2 = [cx + 4 * s, y + Mx.rh + M.numH * 9.5];   // segunda ancla abajo: la columna de digitos es larga
+      } else if (f.t === 'prof') {   // SIAEF_OMR_PROFESOR_V1: el profesor rellena los puntos (0…max) de una pregunta abierta
+        f.max = Math.max(1, Math.min(5, +pq.max || 5)); for (var kp = 0; kp <= f.max; kp++) f.burbujas.push({ c: [cx + 19 * s + kp * Mx.sep, y + Mx.rh / 2], r: Mx.bub / 2, v: String(kp) });
+      } else { var nop = Math.max(2, Math.min(6, pq.nop || 5)); for (var k2 = 0; k2 < nop; k2++) f.burbujas.push({ c: [cx + 19 * s + k2 * Mx.sep, y + Mx.rh / 2], r: Mx.bub / 2, v: LET[k2] });
+        if (ex.cuadro && nop <= 5) f.caja = [cx + 60.3 * s, y + Mx.rh / 2]; }   // SIAEF_OMR_CUADRITO_V1: el estudiante escribe ahi la letra correcta
       P.filas.push(f); y += alto + 0.5;
     });
+    if (ex.espacio && !P.lleno) {   // espacio para el procedimiento: lo que sobra de la ultima columna y las columnas vacias
+      var ul = P.filas.length ? P.filas[P.filas.length - 1] : null, cu = ul ? ul.col : -1;
+      if (ul && y1 - y > 14) P.espacios.push([10 + cu * cw + 2, y + 2, 10 + (cu + 1) * cw - 2, y1]);
+      if (cu + 1 < nc) P.espacios.push([10 + (cu + 1) * cw + 2, y0, Math.min(W - 10, 10 + nc * cw) - 2, y1]);
+    }
     return P;
   }
 
   /* ---- dibujar una hoja (canvas, 200 dpi) ---- */
   function hoja(ex, al, op) {
-    op = op || {}; var dpi = op.dpi || 200, k = dpi / 25.4, cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
-    var g = cv.getContext('2d'), P = plantilla(ex), X = function (v) { return v * k; }, v = al.v || 'A';
+    op = op || {}; var P = plantilla(ex), W = P.W, H = P.H, Mx = P.M, dpi = op.dpi || 200, k = dpi / 25.4, cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+    var g = cv.getContext('2d'), X = function (v) { return v * k; }, v = al.v || 'A', E = ex.encabezado || {}, im = op.imgs || {};
     g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
-    P.esquinas.forEach(function (c, i) { T().dibujar(g, X(c[0]), X(c[1]), X(M.esq), ESQ[i], { solo: true }); });
-    if (al.n) T().dibujar(g, X(P.id[0]), X(P.id[1]), X(M.id), al.n, { solo: true });
-    T().dibujar(g, X(P.ver[0]), X(P.ver[1]), X(M.id), CODV + LET.indexOf(v), { solo: true });
-    var txt = function (t, x, y, tam, peso, col, al2) { g.font = (peso || '400') + ' ' + X(tam) + 'px "Segoe UI",Arial,sans-serif'; g.fillStyle = col || '#111'; g.textAlign = al2 || 'left'; g.textBaseline = 'middle'; g.fillText(t, X(x), X(y)); };
-    txt(String(ex.titulo || 'Examen').slice(0, 60), W / 2, 15, 5, '700', '#111', 'center');
-    txt(String(op.sub || '').slice(0, 80), W / 2, 22, 3.2, '400', '#555', 'center');
-    txt('Nombre: ' + (al.nombre || '_______________________________________'), 12, 32, 3.8, '600');
-    txt('No. ' + (al.n || '___') + '    Versión ' + v + (op.grupo ? '    Grupo ' + op.grupo : '') + (op.fecha ? '    ' + op.fecha : ''), 12, 39.5, 3.4, '400');
-    txt('Firma: ______________________', 12, 47, 3.2, '400', '#555');
-    txt('No.', P.id[0], 30.5, 2.4, '400', '#777', 'center'); txt('Versión', P.ver[0], 30.5, 2.4, '400', '#777', 'center');
-    if (ex.cuadro) txt('Rellena un círculo por pregunta (pluma negra o azul). ¿Te equivocaste? NO taches: escribe la letra correcta en el cuadrito punteado de esa pregunta.', W / 2, 54, 2.7, '400', '#444', 'center'); else
-    txt(P.corr.length ? 'Rellena por completo un círculo por pregunta (pluma negra o azul). Si te equivocas, NO taches: usa CORRECCIONES al pie. No escribas sobre los cuadros negros.'
-      : 'Rellena por completo un círculo por pregunta con pluma o lápiz oscuro. Para cambiar una respuesta, borra bien. No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center');
+    P.esquinas.forEach(function (c, i) { T().dibujar(g, X(c[0]), X(c[1]), X(P.esqT), ESQ[i], { solo: true }); });
+    if (al.n) T().dibujar(g, X(P.id[0]), X(P.id[1]), X(P.idT), al.n, { solo: true });
+    T().dibujar(g, X(P.ver[0]), X(P.ver[1]), X(P.idT), CODV + LET.indexOf(v), { solo: true });
+    var txt = function (t, x, y, tam, peso, col, al2, maxw) { g.font = (peso || '400') + ' ' + X(tam) + 'px "Segoe UI",Arial,sans-serif'; g.fillStyle = col || '#111'; g.textAlign = al2 || 'left'; g.textBaseline = 'middle'; if (maxw) g.fillText(t, X(x), X(y), X(maxw)); else g.fillText(t, X(x), X(y)); };
+    var logo = function (img, x, y, wm, hm, der) { if (!img || !img.naturalWidth) return 0; var kk = Math.min(wm / img.naturalWidth, hm / img.naturalHeight), w0 = img.naturalWidth * kk, h0 = img.naturalHeight * kk; g.drawImage(img, X(der ? x - w0 : x), X(y + (hm - h0) / 2), X(w0), X(h0)); return w0; };
+    var campos = String(E.campos || '').split(',').map(function (c) { return c.trim(); }).filter(Boolean);
+    var instr = ex.cuadro ? '¿Te equivocaste? NO taches: escribe la letra correcta en el cuadrito punteado de esa pregunta.' : P.corr.length ? 'Si te equivocas, NO taches: usa CORRECCIONES al pie.' : 'Para cambiar una respuesta, borra bien.';
+    if (!P.chico) {
+      logo(im.logo, 26, 8, 34, 18); logo(im.logo2, W - 26, 8, 34, 18, true);
+      txt(String(ex.titulo || 'Examen').slice(0, 60), W / 2, 15, 5, '700', '#111', 'center', W - 130);
+      txt(String(op.sub || '').slice(0, 80), W / 2, 22, 3.2, '400', '#555', 'center', W - 130);
+      txt('Nombre: ' + (al.nombre || '_______________________________________'), 12, 32, 3.8, '600');
+      txt('No. ' + (al.n || '___') + '    Versión ' + v + (op.grupo ? '    Grupo ' + op.grupo : '') + (op.fecha ? '    ' + op.fecha : ''), 12, 39.5, 3.4, '400');
+      txt((campos.length ? campos : ['Firma']).map(function (c) { return c + ': ' + (campos.length > 2 ? '____________' : '______________________'); }).join('    '), 12, 47, 3.2, '400', '#555', 'left', W - 80);
+      txt('No.', P.id[0], 30.5, 2.4, '400', '#777', 'center'); txt('Versión', P.ver[0], 30.5, 2.4, '400', '#777', 'center');
+      txt('Rellena por completo un círculo por pregunta (pluma negra o azul, o lápiz oscuro). ' + instr + ' No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center', W - 24);
+      P.enc.forEach(function (l, i) { txt(l, W / 2, 58 + i * 4, 2.8, '600', '#2c4a6e', 'center', W - 24); });
+    } else {   // encabezado compacto
+      var cuarto = P.fmt === 'cuarto', lw = logo(im.logo, 23.5, 7.5, cuarto ? 12 : 18, 8.5), tx = 23.5 + (lw ? lw + 2 : 0), lim = (cuarto ? W - 22 : W - 54) - tx;
+      if (!cuarto) logo(im.logo2, W - 57, 7.5, 16, 8.5, true);
+      txt(String(ex.titulo || 'Examen'), tx, 11.5, 3.5, '700', '#111', 'left', lim - (im.logo2 && !cuarto ? 20 : 0));
+      txt('Nombre: ' + (al.nombre || '______________________________'), 23.5, 17.2, cuarto ? 2.6 : 3, '600', '#111', 'left', (cuarto ? W - 22 : W - 54) - 23.5);
+      if (cuarto) {   // en el cuarto la instruccion va en dos renglones cortos
+        txt('Rellena un círculo por pregunta.' + (campos.length ? '  ' + campos.map(function (c) { return c + ': ____'; }).join('  ') : ''), 23.5, 22.1, 2.2, '400', '#444', 'left', W - 45);
+        txt(ex.cuadro ? '¿Error? Escribe la letra correcta en el cuadrito.' : P.corr.length ? '¿Error? Usa CORRECCIONES abajo.' : 'Para cambiar, borra bien.', 23.5, 25.2, 2.2, '600', '#444', 'left', W - 45);
+      } else txt('No. ' + (al.n || '___') + ' · Versión ' + v + (op.grupo ? ' · Grupo ' + op.grupo : '') + (op.fecha ? ' · ' + op.fecha : '') + (campos.length ? ' · ' + campos.map(function (c) { return c + ': ______'; }).join(' · ') : '') + '   Rellena un círculo por pregunta. ' + instr, 23.5, 22.3, 2.15, '400', '#444', 'left', W - 35.5);
+      P.enc.forEach(function (l, i) { txt(l, 23.5, (cuarto ? 28.5 : 25.5) + i * 3.2, 2.3, '600', '#2c4a6e', 'left', W - 35); });
+      if (cuarto) { txt('No. ' + (al.n || '__'), P.id[0] - 6.5, P.id[1], 2.2, '600', '#555', 'right'); txt('Ver. ' + v, P.ver[0] - 6.5, P.ver[1], 2.2, '600', '#555', 'right'); }
+      else { txt('No.', P.id[0], 9.6, 2.0, '400', '#777', 'center'); txt('Versión', P.ver[0], 9.6, 2.0, '400', '#777', 'center'); }
+    }
     if (P.corr.length) {
       var zc = P.zonaC; g.strokeStyle = '#555'; g.lineWidth = X(0.35); g.setLineDash([X(1.2), X(0.8)]); g.strokeRect(X(zc[0]), X(zc[1]), X(zc[2] - zc[0]), X(zc[3] - zc[1])); g.setLineDash([]);
       var lista = P.corrModo === 'lista', c0 = P.corr[0];
@@ -3325,30 +3377,66 @@ arrancar();
         g.strokeStyle = '#ddd'; g.lineWidth = X(0.2); (cc.marcar ? [] : lista ? [cc.xOp - 5.6] : [cc.xUni - 4.8, cc.xOp - 5.6]).forEach(function (xs) { g.beginPath(); g.moveTo(X(xs), X(cc.y - 3.4)); g.lineTo(X(xs), X(cc.y + 3.4)); g.stroke(); });
       });
     }
+    P.espacios.forEach(function (a) {   // cuadricula para el procedimiento
+      g.strokeStyle = '#e1e6ee'; g.lineWidth = X(0.18);
+      for (var xg = a[0]; xg <= a[2] + 0.01; xg += 5) { g.beginPath(); g.moveTo(X(xg), X(a[1])); g.lineTo(X(xg), X(a[3])); g.stroke(); }
+      for (var yg = a[1]; yg <= a[3] + 0.01; yg += 5) { g.beginPath(); g.moveTo(X(a[0]), X(yg)); g.lineTo(X(a[2]), X(yg)); g.stroke(); }
+      txt('Procedimiento', a[0] + 1, a[1] + 2.4, 2.3, '600', '#9aa5b5');
+    });
     P.filas.forEach(function (f) {
-      T().dibujar(g, X(f.marca[0]), X(f.marca[1]), X(M.fila), f.q, { solo: true });
-      if (f.marca2) T().dibujar(g, X(f.marca2[0]), X(f.marca2[1]), X(M.fila), f.q, { solo: true });
-      txt(f.q + '.', f.num[0], f.num[1], 3.3, '700', '#111');
+      T().dibujar(g, X(f.marca[0]), X(f.marca[1]), X(Mx.fila), f.q, { solo: true });
+      if (f.marca2) T().dibujar(g, X(f.marca2[0]), X(f.marca2[1]), X(Mx.fila), f.q, { solo: true });
+      txt(f.q + '.', f.num[0], f.num[1], 3.3 * P.s, '700', '#111');
       var circ = function (b, et) { g.beginPath(); g.arc(X(b.c[0]), X(b.c[1]), X(b.r), 0, Math.PI * 2); g.strokeStyle = '#8a8a8a'; g.lineWidth = X(0.25); g.stroke(); txt(et, b.c[0], b.c[1] + 0.1, b.r * 1.05, '600', '#b5b5b5', 'center'); };
       if (f.t === 'num') {
         f.cols.forEach(function (c, j) { if (c.tipo === 'signo') { circ(c.b[0], '−'); return; } c.b.forEach(function (b) { circ(b, b.v); }); });
         var dj = f.cols.length - f.dec; if (f.dec) { var xm = (f.cols[dj - 1].b[0].c[0] + f.cols[dj].b[0].c[0]) / 2; txt('.', xm, f.cols[dj].b[9].c[1] + 3.2, 6, '700', '#111', 'center'); }
         g.strokeStyle = '#ccc'; g.lineWidth = X(0.2); g.strokeRect(X(f.cols[0].b[0].c[0] - 3.4), X(f.marca[1] + 2.2), X((f.cols.length - 1) * M.numSep + 6.8), X(10 * M.numH + 1.5));
         txt('(número' + (f.signo ? ', − si es negativo' : '') + (f.dec ? ', ' + f.dec + ' decimal' + (f.dec > 1 ? 'es' : '') : '') + ')', f.num[0] + 8, f.num[1], 2.3, '400', '#888');
+      } else if (f.t === 'prof') {
+        g.fillStyle = '#f3f0fa'; g.fillRect(X(f.burbujas[0].c[0] - f.burbujas[0].r - 1.2), X(f.marca[1] - Mx.rh / 2 + 0.6), X((f.burbujas.length - 1) * Mx.sep + 2 * f.burbujas[0].r + 2.4), X(Mx.rh - 1.2));
+        f.burbujas.forEach(function (b) { circ(b, b.v); });
+        txt('pts · profesor', f.burbujas[f.burbujas.length - 1].c[0] + f.burbujas[0].r + 1.6, f.num[1], 2.1, '600', '#7a3fb0');
       } else { f.burbujas.forEach(function (b) { circ(b, b.v); });
-        if (f.caja) { var lc = M.caja; g.strokeStyle = '#6f7f99'; g.lineWidth = X(0.3); g.setLineDash([X(0.9), X(0.6)]); g.strokeRect(X(f.caja[0] - lc / 2), X(f.caja[1] - lc / 2), X(lc), X(lc)); g.setLineDash([]); } }
+        if (f.caja) { var lc = Mx.caja; g.strokeStyle = '#6f7f99'; g.lineWidth = X(0.3); g.setLineDash([X(0.9), X(0.6)]); g.strokeRect(X(f.caja[0] - lc / 2), X(f.caja[1] - lc / 2), X(lc), X(lc)); g.setLineDash([]); } }
     });
-    txt('sIAef · hoja de respuestas' + (ex.id ? ' · ' + ex.id : ''), W / 2, H - 9, 2.4, '400', '#999', 'center');
-    if (P.lleno) txt('⚠ No caben todas las preguntas en una hoja', W / 2, H - 21, 4, '700', '#c1121f', 'center');
+    if (!P.chico) txt('sIAef · hoja de respuestas' + (ex.id ? ' · ' + ex.id : ''), W / 2, H - 9, 2.4, '400', '#999', 'center');
+    if (P.lleno) txt('⚠ No caben todas las preguntas', W / 2, H - (P.chico ? 12 : 21), P.chico ? 3 : 4, '700', '#c1121f', 'center');
     return cv;
   }
-  function imprimir(ex, alumnos, op) {   // una hoja por estudiante (y version), ventana lista para imprimir
+  function cargarImgs(ex, cb) {   // los logotipos (data URL) se cargan antes de dibujar
+    var E = ex.encabezado || {}, out = {}, pend = 0, fin = function () { if (--pend <= 0) cb(out); };
+    ['logo', 'logo2'].forEach(function (k) { if (!E[k]) return; pend++; var im = new Image(); im.onload = function () { out[k] = im; fin(); }; im.onerror = fin; im.src = E[k]; });
+    if (!pend) cb(out);
+  }
+  function paginas(ex, alumnos, op, imgs) {   // las hojas acomodadas en paginas carta (con lineas para cortar)
+    var P = plantilla(ex), dpi = (op && op.dpi) || 200, k = dpi / 25.4, L = LUGAR[P.fmt] || LUGAR.carta, out = [];
+    for (var i = 0; i < alumnos.length; i += P.por) {
+      var pg = document.createElement('canvas'); pg.width = Math.round(215.9 * k); pg.height = Math.round(279.4 * k); var g = pg.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, pg.width, pg.height);
+      for (var j = 0; j < P.por && i + j < alumnos.length; j++) g.drawImage(hoja(ex, alumnos[i + j], Object.assign({}, op, { imgs: imgs })), Math.round(L[j][0] * k), Math.round(L[j][1] * k));
+      if (P.por > 1) {
+        g.strokeStyle = '#9aa'; g.lineWidth = k * 0.25; g.setLineDash([k * 2, k * 1.5]); g.fillStyle = '#9aa'; g.font = (k * 3.5) + 'px sans-serif'; g.textBaseline = 'middle';
+        var hs = {}, vs = {}; L.forEach(function (l) { if (l[1] > 0) hs[l[1]] = 1; if (l[0] > 0) vs[l[0]] = 1; });
+        Object.keys(hs).forEach(function (yv) { var yy = +yv * k; g.beginPath(); g.moveTo(0, yy); g.lineTo(pg.width, yy); g.stroke(); g.fillText('✂', k * 2, yy - k * 2); });
+        Object.keys(vs).forEach(function (xv) { var xx = +xv * k; g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, pg.height); g.stroke(); });
+        g.setLineDash([]);
+      }
+      out.push(pg.toDataURL('image/png'));
+    }
+    return out;
+  }
+  function imprimir(ex, alumnos, op) {   // una hoja por estudiante (y version); varias por pagina en los formatos chicos
     var w = window.open('', '_blank'); if (!w) return false; op = op || {};
-    var hojas = alumnos.map(function (a) { return hoja(ex, a, op).toDataURL('image/png'); });
-    w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Hojas de respuesta</title><style>@page{size:letter;margin:0}body{margin:0}img{display:block;width:8.5in;height:11in;page-break-after:always}.no{font:15px system-ui;padding:12px;background:#fff8e1}@media print{.no{display:none}}</style></head><body>' +
-      '<div class="no">📝 ' + hojas.length + ' hojas. Imprime en tamaño carta, al 100 % (sin «ajustar a la página»). <button onclick="print()">Imprimir</button></div>' +
-      hojas.map(function (u) { return '<img src="' + u + '">'; }).join('') + '</body></html>');
-    w.document.close(); return true;
+    w.document.write('<p style="font:16px system-ui;padding:20px">Preparando las hojas…</p>');
+    cargarImgs(ex, function (imgs) {
+      var P = plantilla(ex), pags = paginas(ex, alumnos, op, imgs);
+      w.document.open();
+      w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Hojas de respuesta</title><style>@page{size:letter;margin:0}body{margin:0}img{display:block;width:8.5in;height:11in;page-break-after:always}.no{font:15px system-ui;padding:12px;background:#fff8e1}@media print{.no{display:none}}</style></head><body>' +
+        '<div class="no">📝 ' + alumnos.length + ' hojas en ' + pags.length + ' página' + (pags.length === 1 ? '' : 's') + (P.por > 1 ? ' (' + FMT[P.fmt].nombre + ': ' + P.por + ' por página; córtalas por la línea punteada ✂)' : '') + '. Imprime en tamaño carta, al 100 % (sin «ajustar a la página»). <button onclick="print()">Imprimir</button></div>' +
+        pags.map(function (u) { return '<img src="' + u + '">'; }).join('') + '</body></html>');
+      w.document.close();
+    });
+    return true;
   }
 
   /* ---- homografia por minimos cuadrados (n >= 4 parejas [mm, px]), con coordenadas normalizadas ---- */
@@ -3393,6 +3481,7 @@ arrancar();
         if (nd) { var dig = s.replace(/^ +/, '').replace(/ /g, '0'); if (f.dec) dig = dig.length > f.dec ? dig.slice(0, -f.dec) + '.' + dig.slice(-f.dec) : '0.' + ('0000' + dig).slice(-f.dec); val = (neg ? '-' : '') + String(+dig); }
         filas.push({ q: f.q, t: 'num', r: val, duda: dudas.length ? dudas.join('; ') : null, fills: fills, ancla: !!m });
       } else {
+        if (f.t === 'prof') { var rp = decide(lect[i].F, f.burbujas.map(function (b) { return b.v; })); filas.push({ q: f.q, t: 'prof', r: rp.r, duda: rp.duda, fills: lect[i].F, ancla: !!m }); return; }
         var r2 = decide(lect[i].F, f.burbujas.map(function (b) { return b.v; })), pide = f.caja && (lect[i].T || 0) > 0.05;
         // SIAEF_OMR_CUADRITO_V1: con algo escrito en el cuadrito, la pregunta va a «corregir a mano» (no es una duda que detenga el escaneo)
         filas.push({ q: f.q, t: 'op', r: r2.r, duda: pide ? null : r2.duda, pide: pide || undefined, dudaOrig: pide ? r2.duda : undefined, fills: lect[i].F, tinta: lect[i].T, ancla: !!m });
@@ -3413,6 +3502,7 @@ arrancar();
       var q = !uu.r ? 0 : lst ? +uu.r : +(dd.r || '0') * 10 + +uu.r;
       if (uu.r && (q < 1 || q > P.filas.length)) prob.push('no hay pregunta ' + q);
       else if (q && P.filas[q - 1].t === 'num') prob.push('la ' + q + ' es numérica: corrígela a mano');
+      else if (q && P.filas[q - 1].t === 'prof') prob.push('la ' + q + ' la califica el profesor');
       else if (q && oo.r && LET.indexOf(oo.r) >= P.filas[q - 1].burbujas.length) prob.push('la ' + q + ' no tiene opción ' + oo.r);
       if (q) c.q = q; if (q && vistas[q]) prob.push('la ' + q + ' se corrigió dos veces'); if (q) vistas[q] = (vistas[q] || 0) + 1;
       if (prob.length) c.duda = prob.join('; ');
@@ -3450,11 +3540,51 @@ arrancar();
     var c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(fuente, 0, 0, w, h);
     return { g: T().aGris(c.getImageData(0, 0, w, h).data, w, h), w: w, h: h, cv: cv };
   }
-  function leer(fuente, ex, op) {
-    op = op || {}; var G = gris(fuente, op.ancho), P = plantilla(ex), Tj = T(); Tj.detectar.min = 10;
-    var marcas = Tj.detectar(G.g, G.w, G.h); Tj.detectar.min = 14;
-    var esq = ESQ.map(function (id) { return marcas.filter(function (m) { return m.n === id; })[0] || null; }), nE = esq.filter(Boolean).length;
-    if (nE < 3) return { ok: false, motivo: 'faltan esquinas', esquinas: nE, marcas: marcas, w: G.w, h: G.h };
+  /* SIAEF_OMR_VARIAS_V1: en una imagen puede haber varias hojas (una pagina sin cortar, o tiras juntas en la mesa).
+     Las esquinas se agrupan por geometria: dos esquinas vecinas predicen donde estan las otras dos. */
+  function grupos(marcas, P) {
+    var C = ESQ.map(function (id) { return marcas.map(function (m, i) { return m.n === id ? i : -1; }).filter(function (i) { return i >= 0; }); });
+    var E = P.esquinas, rat = (E[3][1] - E[0][1]) / (E[1][0] - E[0][0]), lado = function (m) { return Math.hypot(m.esq[0][0] - m.esq[2][0], m.esq[0][1] - m.esq[2][1]); };
+    var cand = [], pares = [[0, 1], [3, 2], [0, 3], [1, 2]];
+    pares.forEach(function (pr) {
+      C[pr[0]].forEach(function (ia) { C[pr[1]].forEach(function (ib) {
+        var a = marcas[ia], b = marcas[ib], vx = b.cx - a.cx, vy = b.cy - a.cy, d = Math.hypot(vx, vy), la = lado(a), lb = lado(b);
+        if (d < 3 * Math.max(la, lb) || la / lb > 1.8 || lb / la > 1.8) return;
+        // la distancia entre las dos esquinas, medida en tamanos de esquina, debe ser la de ESTE formato (asi no se juntan esquinas de hojas distintas)
+        var esp = (pr[0] === 0 && pr[1] === 1 || pr[0] === 3 && pr[1] === 2 ? E[1][0] - E[0][0] : E[3][1] - E[0][1]) / P.esqT, med = d / ((la + lb) / 2);
+        if (med < esp * 0.65 || med > esp * 1.5) return;
+        var p = [null, null, null, null], horiz = pr[0] + pr[1] !== 3 ? true : false;   // (0,1) y (3,2): lado de arriba/abajo; (0,3) y (1,2): izquierda/derecha
+        var h0, v0;   // vector de izquierda a derecha (h0) y de arriba a abajo (v0), en pixeles
+        if (pr[0] === 0 && pr[1] === 1 || pr[0] === 3 && pr[1] === 2) { h0 = [vx, vy]; v0 = [-vy * rat, vx * rat]; }
+        else { v0 = [vx, vy]; h0 = [vy / rat, -vx / rat]; }
+        var base = pr[0] === 0 ? [a.cx, a.cy] : pr[0] === 3 ? [a.cx - v0[0], a.cy - v0[1]] : [a.cx - h0[0], a.cy - h0[1]];   // donde quedaria TL
+        var pred = [[base[0], base[1]], [base[0] + h0[0], base[1] + h0[1]], [base[0] + h0[0] + v0[0], base[1] + h0[1] + v0[1]], [base[0] + v0[0], base[1] + v0[1]]];
+        var tol = 0.3 * Math.min(Math.hypot(h0[0], h0[1]), Math.hypot(v0[0], v0[1])), nf = 0, idx = [];
+        for (var c = 0; c < 4; c++) { var mejor = -1, dm = tol; C[c].forEach(function (ic) { var m = marcas[ic], dd = Math.hypot(m.cx - pred[c][0], m.cy - pred[c][1]); if (dd < dm) { dm = dd; mejor = ic; } }); if (mejor >= 0) { p[c] = marcas[mejor]; idx.push(mejor); nf++; } }
+        if (nf >= 3) cand.push({ esq: p, n: nf, idx: idx, area: Math.hypot(h0[0], h0[1]) * Math.hypot(v0[0], v0[1]) });
+      }); });
+    });
+    cand.sort(function (x, y) { return y.n - x.n || y.area - x.area; });
+    var usado = {}, out = [];
+    cand.forEach(function (c) { if (c.idx.some(function (i) { return usado[i]; })) return; c.idx.forEach(function (i) { usado[i] = 1; }); out.push(c); });
+    out.sort(function (x, y) { return y.n - x.n || y.area - x.area; });   // primero la mas completa y grande (la camara lee esa)
+    return out.map(function (c) { return c.esq; });
+  }
+  function detectarTodo(fuente, op) {
+    var G = gris(fuente, (op || {}).ancho), Tj = T(); Tj.detectar.min = 10;
+    var marcas = Tj.detectar(G.g, G.w, G.h); Tj.detectar.min = 14; return { G: G, marcas: marcas };
+  }
+  function leer(fuente, ex, op) {   // la hoja mas grande (o la unica) de la imagen
+    var D = detectarTodo(fuente, op), P = plantilla(ex), gs = grupos(D.marcas, P);
+    if (!gs.length) return { ok: false, motivo: 'faltan esquinas', esquinas: ESQ.filter(function (id) { return D.marcas.some(function (m) { return m.n === id; }); }).length, marcas: D.marcas, w: D.G.w, h: D.G.h };
+    return leerGrupo(D, P, gs[0]);
+  }
+  function leerTodas(fuente, ex, op) {   // todas las hojas de la imagen
+    var D = detectarTodo(fuente, op), P = plantilla(ex);
+    return grupos(D.marcas, P).map(function (e) { return leerGrupo(D, P, e); }).filter(function (r) { return r.ok; });
+  }
+  function leerGrupo(D, P, esq) {
+    var G = D.G, marcas = D.marcas, Tj = T(), nE = esq.filter(Boolean).length;
     var src = [], dst = [];
     esq.forEach(function (m, i) { if (m) { src.push(P.esquinas[i]); dst.push([m.cx, m.cy]); } });
     if (nE === 3) {   // la cuarta, por paralelogramo
@@ -3464,7 +3594,7 @@ arrancar();
     var Hm = Tj.homografia4(src, dst); if (!Hm) return { ok: false, motivo: 'esquinas raras', esquinas: nE };
     var escDe = function (H0) { var p0 = H0(0, 0), p1 = H0(10, 0); return Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / 10; }, esc = escDe(Hm);   // px por mm
     var cerca = function (pt, tol, filtro) { var mejor = null, dm = tol; marcas.forEach(function (m) { if (filtro && !filtro(m)) return; var d = Math.hypot(m.cx - pt[0], m.cy - pt[1]); if (d < dm) { dm = d; mejor = m; } }); return mejor; };
-    var mid = cerca(Hm(P.id[0], P.id[1]), M.id * esc, function (m) { return m.n <= 90; }), mv = cerca(Hm(P.ver[0], P.ver[1]), M.id * esc, function (m) { return m.n >= CODV && m.n < CODV + 6; });
+    var mid = cerca(Hm(P.id[0], P.id[1]), P.idT * esc, function (m) { return m.n <= 90; }), mv = cerca(Hm(P.ver[0], P.ver[1]), P.idT * esc, function (m) { return m.n >= CODV && m.n < CODV + 6; });
     // SIAEF_OMR_PRECISION_V3: el mapa se vuelve a calcular con TODAS las anclas que se vieron (esquinas, numero,
     // version y el codigo de cada renglon), por minimos cuadrados: con perspectiva o una esquina tapada, las
     // burbujas del centro de la hoja ya no dependen solo de las 4 esquinas
@@ -3488,7 +3618,7 @@ arrancar();
     var corr = function (u, v) { var sw = 0, sx = 0, sy = 0; for (var i = 0; i < resid.length; i++) { var R0 = resid[i], dd = (R0[0] - u) * (R0[0] - u) + (R0[1] - v) * (R0[1] - v) + 9, wgt = 1 / (dd * dd); sw += wgt; sx += wgt * R0[2]; sy += wgt * R0[3]; } return sw ? [sx / sw, sy / sw] : [0, 0]; };
     var leerB = function (b, d) { var c = Hm(b.c[0], b.c[1]), e0 = corr(b.c[0], b.c[1]), x = c[0] + e0[0], y = c[1] + e0[1], r = b.r * esc, wt = blanco(x, y, r), m = media(x, y, r * 0.6); puntos.push([x, y, r]); return Math.max(0, Math.min(1, (wt - m) / Math.max(40, wt))); };
     var tintaCaja = function (cj) {   // fraccion de la parte interior del cuadrito con trazo (letra escrita a mano)
-      var c = Hm(cj[0], cj[1]), e0 = corr(cj[0], cj[1]), x = c[0] + e0[0], y = c[1] + e0[1], hb = (M.caja / 2 - 0.9) * esc, wt = blanco(x, y, M.caja / 2 * esc * 1.25 / 1.32), umb = wt * 0.62, n = 0, osc = 0, st = Math.max(1, hb / 8);
+      var c = Hm(cj[0], cj[1]), e0 = corr(cj[0], cj[1]), x = c[0] + e0[0], y = c[1] + e0[1], hb = (P.M.caja / 2 - 0.9) * esc, wt = blanco(x, y, P.M.caja / 2 * esc * 1.25 / 1.32), umb = wt * 0.62, n = 0, osc = 0, st = Math.max(1, hb / 8);
       for (var yy = -hb; yy <= hb; yy += st) for (var xx = -hb; xx <= hb; xx += st) { var xi = Math.round(x + xx), yi = Math.round(y + yy); if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue; n++; if (g[yi * w + xi] < umb) osc++; }
       return n ? osc / n : 0;
     };
@@ -3501,7 +3631,7 @@ arrancar();
     });
     var corrF = (P.corr || []).map(function (cc) { return cc.grupos.map(function (grupo) { return grupo.map(function (b) { return leerB(b); }); }); });
     var out = resolver(P, lect.map(function (L) { return { m: !!L.m, F: L.F, T: L.T }; }), corrF); filas = out.filas;
-    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, correcciones: out.correcciones, corrMal: out.corrMal, corrF: corrF, anclas: anclas, esquinas: nE, umbral: out.umbral, lect: lect.map(function (L) { return { m: !!L.m, F: L.F, T: L.T }; }), filasN: P.filas.length, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
+    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, correcciones: out.correcciones, corrMal: out.corrMal, corrF: corrF, anclas: anclas, esquinas: nE, umbral: out.umbral, lect: lect.map(function (L) { return { m: !!L.m, F: L.F, T: L.T }; }), filasN: P.filas.length, fmt: P.fmt, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
     var recorteMM = function (x0, y0, x1, y1, ancho) {   // un rectangulo de la hoja (mm), enderezado
       var ow = ancho || 320, oh = Math.round(ow * (y1 - y0) / (x1 - x0)), c2 = document.createElement('canvas'); c2.width = ow; c2.height = oh;
       var src = G.cv.getContext('2d').getImageData(0, 0, w, h).data, cx2 = c2.getContext('2d'), out = cx2.createImageData(ow, oh);
@@ -3510,12 +3640,12 @@ arrancar();
       cx2.putImageData(out, 0, 0); return c2;
     };
     res.recorte = function (q, ancho) {   // imagen del renglon q, enderezada (para revisar una duda)
-      var f = P.filas[q - 1]; if (!f) return null; var y0 = f.marca[1] - M.rh / 2 - 0.5, y1 = f.t === 'num' ? f.marca[1] + M.rh / 2 + 10 * M.numH + 3 : f.marca[1] + M.rh / 2 + 0.5, x0 = f.marca[0] - 4, x1 = x0 + (W - 20) / 3;
+      var f = P.filas[q - 1]; if (!f) return null; var y0 = f.marca[1] - P.M.rh / 2 - 0.5, y1 = f.t === 'num' ? f.marca[1] + P.M.rh / 2 + 10 * M.numH + 3 : f.marca[1] + P.M.rh / 2 + 0.5, x0 = f.marca[0] - 4 * P.s, x1 = x0 + P.cw;
       return recorteMM(x0, y0, x1, y1, ancho);
     };
     res.recorteCorr = function (k, ancho) {   // el renglon k (1, 2…) de CORRECCIONES; sin k, toda la zona
       if (!P.zonaC) return null; if (!k) return recorteMM(P.zonaC[0], P.zonaC[1], P.zonaC[2], P.zonaC[3], ancho || 560);
-      var cc = P.corr[k - 1]; return cc ? recorteMM(10, cc.y - M.cH / 2 - 2.6, W - 10, cc.y + M.cH / 2 - 0.4, ancho || 560) : null;
+      var cc = P.corr[k - 1]; return cc ? recorteMM(10, cc.y - M.cH / 2 - 2.6, P.W - 10, cc.y + M.cH / 2 - 0.4, ancho || 560) : null;
     };
     return res;
   }
@@ -3548,6 +3678,11 @@ arrancar();
     var pts = ex.puntos || [], tot = 0, obt = 0, ac = 0, det = [];
     (ex.preguntas || []).forEach(function (pq, i) {
       var f = (filas || [])[i] || { r: '' }, k = claveDe(ex, v || 'A', i), p = +(pts[i] == null ? 1 : pts[i]) || 0, ok = false;
+      if (pq.t === 'prof') {   // SIAEF_OMR_PROFESOR_V1: vale p puntos; el profesor marco 0…max
+        var mx = Math.max(1, +pq.max || 5), val = parseFloat(f.r); tot += p;
+        if (isFinite(val)) { obt += p * Math.min(val, mx) / mx; if (val >= mx) ac++; }
+        det.push({ q: i + 1, r: f.r, rA: f.r, ok: isFinite(val) ? val >= mx : false, clave: 'prof', prof: true, parcial: isFinite(val) ? Math.min(val, mx) / mx : 0, err: '' }); return;
+      }
       if (k == null || k === '') { det.push({ q: i + 1, r: f.r, ok: null, clave: '' }); return; }
       tot += p;
       if (pq.t === 'num') { var tol = +(pq.tol || 0), a = parseFloat(f.r), b = parseFloat(k); ok = f.r !== '' && isFinite(a) && Math.abs(a - b) <= tol + 1e-9; }
@@ -3557,6 +3692,7 @@ arrancar();
       var pm = ex.perm && ex.perm[v] && ex.perm[v][i], rA = pm && f.r && LET.indexOf(f.r) >= 0 ? LET[pm[LET.indexOf(f.r)]] : f.r;
       det.push({ q: i + 1, r: f.r, rA: rA, ok: ok, clave: k, err: !ok && f.r ? (erroresDe(ex, v || 'A', i)[f.r] || '') : '' });
     });
+    obt = Math.round(obt * 100) / 100;
     return { aciertos: ac, puntos: obt, total: tot, pct: tot ? Math.round(obt / tot * 1000) / 10 : 0, detalle: det };
   }
   /* ---- del banco de preguntas (.md de sIAef): enunciado, imagenes, opciones, clave y errores.
@@ -3584,7 +3720,7 @@ arrancar();
     });
     return out;
   }
-  var API = { claveDe: claveDe, erroresDe: erroresDe, barajar: barajar, combinar: combinar, homografiaN: homografiaN, plantilla: plantilla, hoja: hoja, imprimir: imprimir, leer: leer, calificar: calificar, deBanco: deBanco, LET: LET, M: M };
+  var API = { FMT: FMT, leerTodas: leerTodas, grupos: grupos, paginas: paginas, cargarImgs: cargarImgs, claveDe: claveDe, erroresDe: erroresDe, barajar: barajar, combinar: combinar, homografiaN: homografiaN, plantilla: plantilla, hoja: hoja, imprimir: imprimir, leer: leer, calificar: calificar, deBanco: deBanco, LET: LET, M: M };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else raiz.SiaefOMR = API;
 })(typeof window !== 'undefined' ? window : this);
 
