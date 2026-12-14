@@ -3269,29 +3269,41 @@ arrancar();
     var blanco = function (x, y, r) { var v = []; for (var a = 0; a < 16; a++) { var an = a / 16 * Math.PI * 2, rr = r * 1.32; var xi = Math.round(x + Math.cos(an) * rr), yi = Math.round(y + Math.sin(an) * rr); if (xi >= 0 && yi >= 0 && xi < w && yi < h) v.push(g[yi * w + xi]); } v.sort(function (p, q) { return p - q; }); return v.length ? v[Math.floor(v.length * 0.75)] : 255; };
     var filas = [], anclas = 0, puntos = [];
     var leerB = function (b, d) { var c = Hm(b.c[0], b.c[1]), x = c[0] + d[0], y = c[1] + d[1], r = b.r * esc, wt = blanco(x, y, r), m = media(x, y, r * 0.6); puntos.push([x, y, r]); return Math.max(0, Math.min(1, (wt - m) / Math.max(40, wt))); };
+    // 1a pasada: el relleno de todas las burbujas (con la correccion de cada renglon)
+    var lect = P.filas.map(function (f) {
+      var pm = Hm(f.marca[0], f.marca[1]), m = cerca(pm, 4.5 * esc, function (x) { return x.n === f.q; }), d = m ? [m.cx - pm[0], m.cy - pm[1]] : [0, 0]; if (m) anclas++;
+      return { m: m, F: f.t === 'num' ? f.cols.map(function (c) { return c.b.map(function (b) { return leerB(b, d); }); }) : f.burbujas.map(function (b) { return leerB(b, d); }) };
+    });
+    // umbrales de ESTA hoja (SIAEF_OMR_UMBRAL_V2): una marca tenue pero pareja (lapiz, foto palida, escaner
+    // con tinte) se compara con las demas marcas de la misma hoja, no con un valor fijo
+    var maxs = [];
+    lect.forEach(function (L, i) { (P.filas[i].t === 'num' ? L.F : [L.F]).forEach(function (F) { var mx = Math.max.apply(null, F); if (mx >= 0.13) maxs.push(mx); }); });
+    maxs.sort(function (a2, b2) { return a2 - b2; });
+    var ref = maxs.length >= 3 ? maxs[Math.floor(maxs.length / 2)] : 0.5;
+    var U0 = Math.max(0.12, Math.min(0.26, ref * 0.45)), U1 = Math.max(U0 + 0.03, Math.min(0.36, ref * 0.62));
     var decide = function (F, vals) {
       var ix = F.map(function (f, i) { return i; }).sort(function (a, b) { return F[b] - F[a]; }), f1 = F[ix[0]], f2 = F.length > 1 ? F[ix[1]] : 0;
-      if (f1 < 0.26) return { r: '', duda: null };
-      if (f2 >= 0.26 && f2 > f1 * 0.6) return { r: vals[ix[0]], duda: 'doble' };
-      if (f1 < 0.36) return { r: vals[ix[0]], duda: 'débil' };
+      if (f1 < U0) return { r: '', duda: null };
+      if (f2 >= U0 && f2 > f1 * 0.6) return { r: vals[ix[0]], duda: 'doble' };
+      if (f1 < U1) return { r: vals[ix[0]], duda: 'débil' };
       return { r: vals[ix[0]], duda: null };
     };
-    P.filas.forEach(function (f) {
-      var pm = Hm(f.marca[0], f.marca[1]), m = cerca(pm, 4.5 * esc, function (x) { return x.n === f.q; }), d = m ? [m.cx - pm[0], m.cy - pm[1]] : [0, 0]; if (m) anclas++;
+    P.filas.forEach(function (f, i) {
+      var m = lect[i].m;
       if (f.t === 'num') {
-        var txt = '', dudas = [], fills = [];
-        f.cols.forEach(function (c, j) { var F = c.b.map(function (b) { return leerB(b, d); }); fills.push(F);
-          if (c.tipo === 'signo') { if (F[0] > 0.36) txt += '-'; else if (F[0] > 0.26) dudas.push('signo'); return; }
+        var txt = '', dudas = [], fills = lect[i].F;
+        f.cols.forEach(function (c, j) { var F = fills[j];
+          if (c.tipo === 'signo') { if (F[0] >= U1) txt += '-'; else if (F[0] >= U0) dudas.push('signo'); return; }
           var r = decide(F, c.b.map(function (b) { return b.v; })); if (r.duda) dudas.push('columna ' + (j + 1) + ': ' + r.duda); txt += r.r === '' ? ' ' : r.r; });
         var s = txt.replace('-', ''), neg = txt.indexOf('-') >= 0, nd = s.trim(); var val = '';
         if (nd) { var dig = s.replace(/^ +/, '').replace(/ /g, '0'); if (f.dec) dig = dig.length > f.dec ? dig.slice(0, -f.dec) + '.' + dig.slice(-f.dec) : '0.' + ('0000' + dig).slice(-f.dec); val = (neg ? '-' : '') + String(+dig); }
         filas.push({ q: f.q, t: 'num', r: val, duda: dudas.length ? dudas.join('; ') : null, fills: fills, ancla: !!m });
       } else {
-        var F2 = f.burbujas.map(function (b) { return leerB(b, d); }), r2 = decide(F2, f.burbujas.map(function (b) { return b.v; }));
+        var F2 = lect[i].F, r2 = decide(F2, f.burbujas.map(function (b) { return b.v; }));
         filas.push({ q: f.q, t: 'op', r: r2.r, duda: r2.duda, fills: F2, ancla: !!m });
       }
     });
-    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, anclas: anclas, esquinas: nE, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
+    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, anclas: anclas, esquinas: nE, umbral: { ref: ref, vacio: U0, debil: U1 }, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
     res.recorte = function (q, ancho) {   // imagen del renglon q, enderezada (para revisar una duda)
       var f = P.filas[q - 1]; if (!f) return null; var y0 = f.marca[1] - M.rh / 2 - 0.5, y1 = f.t === 'num' ? f.marca[1] + M.rh / 2 + 10 * M.numH + 3 : f.marca[1] + M.rh / 2 + 0.5, x0 = f.marca[0] - 4, x1 = x0 + (W - 20) / 3;
       var ow = ancho || 320, oh = Math.round(ow * (y1 - y0) / (x1 - x0)), c2 = document.createElement('canvas'); c2.width = ow; c2.height = oh;
