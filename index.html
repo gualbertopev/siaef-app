@@ -113,7 +113,11 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V38 (sobre SIAEF_PWA_UI_V37, SIAEF_PWA_UI_V36)
+  MARCA: SIAEF_PWA_UI_V39 (sobre SIAEF_PWA_UI_V38, SIAEF_PWA_UI_V37)
+
+  V39. El escaneo de hojas ya no exige ver los codigos de cada renglon (con
+  camaras de poca resolucion no se distinguen): basta la hoja completa. Dice
+  cuantas esquinas ve.
 
   V38. ESCANEO DE HOJAS MAS SEGURO. Suena y vibra con cada hoja; aviso grande
   de color (verde: leida; naranja: dudas; rojo: sin numero o numero que no esta
@@ -2953,8 +2957,9 @@ function escanearHojas(){
       ov.width = W; ov.height = H; var g = ov.getContext('2d'); g.clearRect(0, 0, W, H); g.lineWidth = 3;
       (R.marcas || []).forEach(function (m){ g.strokeStyle = m.n >= 97 ? '#2ecc71' : '#3fa9f5'; g.beginPath(); m.esq.forEach(function (p, i){ var x = ox + p[0] * k, y = oy + p[1] * k; if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.closePath(); g.stroke(); });
       // V38: las 4 esquinas y al menos la mitad de los renglones; tres cuadros de la misma hoja se promedian
-      var bien = R.ok && R.esquinas === 4 && R.anclas >= Math.max(1, Math.floor(R.filasN * 0.5));
-      if (!bien) { hj.buf = []; if (hj.llave && ts - hj.visto > 1500) hj.llave = null; return; }
+      var bien = R.ok && (R.esquinas === 4 || R.anclas >= Math.max(1, Math.floor(R.filasN * 0.5)));   // V39: basta con ver la hoja completa
+      if (!bien) { hj.buf = []; if (hj.llave && ts - hj.visto > 1500) hj.llave = null; var ne = (R.marcas || []).filter(function (m){ return m.n >= 97; }).length;
+        if (!hj.pausa) marcarHojas(ne ? 'Veo ' + ne + ' de 4 esquinas: que se vea la hoja completa' : 'Pon la hoja completa frente a la cámara'); return; }
       var llave = (R.n || '?') + '|' + R.v;
       if (llave === hj.llave) { hj.visto = ts; return; }   // la misma hoja sigue a la vista
       if (!hj.buf.length || hj.buf[0].llave !== llave) hj.buf = [];
