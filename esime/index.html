@@ -2894,7 +2894,7 @@ function hjAviso(tipo, txt, sub){   // V38: aviso grande y de color sobre la cam
   b.style.display = 'block'; b.style.background = c; b.innerHTML = '<div style="font-size:1.5rem;font-weight:800;line-height:1.2">' + esc(txt) + '</div>' + (sub ? '<div style="font-size:.9rem;margin-top:2px">' + esc(sub) + '</div>' : '');
   clearTimeout(b._t); if (tipo === 'ok') b._t = setTimeout(function (){ b.style.display = 'none'; }, 2600);
 }
-function hjEx(){ var pl = hj.ex.preguntas; return Array.isArray(pl) ? { preguntas: pl } : { preguntas: (pl && pl.preguntas) || [], correcciones: (pl && pl.correcciones) || 0 }; }   // V40: la plantilla trae tambien la zona de correcciones
+function hjEx(){ var pl = hj.ex.preguntas; return Array.isArray(pl) ? { preguntas: pl } : { preguntas: (pl && pl.preguntas) || [], correcciones: (pl && pl.correcciones) || 0, corrFormato: (pl && pl.corrFormato) || '' }; }   // V40: la plantilla trae tambien la zona de correcciones
 function hjLista(){ return (hj.ex && hj.ex.lista) || []; }
 function hjNombre(n){ var a = hjLista().filter(function (x){ return String(x[0]) === String(n); })[0]; return a ? a[1] : ''; }
 function htmlHojasTel(){
@@ -3233,14 +3233,25 @@ arrancar();
     if (nCorr) {
       var nopMax = Math.max(2, Math.min(6, Math.max.apply(null, preg.map(function (pq) { return pq.t === 'num' ? 2 : (pq.nop || 5); }).concat([2])))), decMax = Math.min(6, Math.floor(preg.length / 10));
       P.zonaC = [10, y1 + 2, W - 10, y1 + 2 + altoC];
+      // 4.224.0: formato «lista» = un circulo por cada numero de pregunta (1…N), si caben en el renglon; si no, decenas y unidades.
+      // Los examenes de antes no traen corrFormato: siguen con decenas y unidades (asi coinciden con lo ya impreso).
+      var opX = W - 13 - nopMax * M.cSep, sepL = Math.min(M.cSep, (opX - 9 - 30) / Math.max(1, preg.length - 1));
+      P.corrModo = ex.corrFormato === 'lista' && sepL >= 5.4 ? 'lista' : 'du';
       for (var kc = 0; kc < nCorr; kc++) {
-        var yc = y1 + 9.5 + kc * M.cH + M.cH / 2, cc = { k: kc, cod: CODC + kc, marca: [14, yc], y: yc, dec: [], uni: [], op: [] }, xb = 30;
+        var yc = y1 + 9.5 + kc * M.cH + M.cH / 2, cc = { k: kc, cod: CODC + kc, marca: [14, yc], y: yc, dec: [], uni: [], op: [], preg: [] }, xb = 30;
+        if (P.corrModo === 'lista') {
+          var rL = Math.min(M.cR, sepL * 0.41);
+          for (var qn = 1; qn <= preg.length; qn++) cc.preg.push({ c: [30 + (qn - 1) * sepL, yc], r: rL, v: String(qn) });
+          var opX2 = Math.min(opX, 30 + (preg.length - 1) * sepL + 18);   // la respuesta, cerca de los numeros
+          cc.xOp = opX2; for (var o2 = 0; o2 < nopMax; o2++) cc.op.push({ c: [opX2 + o2 * M.cSep, yc], r: M.cR, v: LET[o2] });
+          cc.grupos = [cc.preg, cc.op]; P.corr.push(cc); continue;
+        }
         for (var a = 0; a <= decMax; a++) cc.dec.push({ c: [xb + a * M.cSep, yc], r: M.cR, v: String(a) });
         xb = 30 + (decMax + 1) * M.cSep + 7; cc.xUni = xb;
         for (var u = 0; u <= 9; u++) cc.uni.push({ c: [xb + u * M.cSep, yc], r: M.cR, v: String(u) });
         xb += 10 * M.cSep + 9; cc.xOp = xb;
         for (var o = 0; o < nopMax; o++) cc.op.push({ c: [xb + o * M.cSep, yc], r: M.cR, v: LET[o] });
-        P.corr.push(cc);
+        cc.grupos = [cc.dec, cc.uni, cc.op]; P.corr.push(cc);
       }
     }
     preg.forEach(function (pq, i) {
@@ -3279,15 +3290,23 @@ arrancar();
       : 'Rellena por completo un círculo por pregunta con pluma o lápiz oscuro. Para cambiar una respuesta, borra bien. No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center');
     if (P.corr.length) {
       var zc = P.zonaC; g.strokeStyle = '#555'; g.lineWidth = X(0.35); g.setLineDash([X(1.2), X(0.8)]); g.strokeRect(X(zc[0]), X(zc[1]), X(zc[2] - zc[0]), X(zc[3] - zc[1])); g.setLineDash([]);
-      txt('CORRECCIONES — si te equivocaste: número de la pregunta (decenas y unidades) y la respuesta nueva', zc[0] + 3, zc[1] + 3.6, 2.6, '700', '#222');
-      var ej = P.filas.length >= 13 ? [13, '1', '3'] : [7, '0', '7'];   // un ejemplo a la derecha
-      txt('Ej.: cambiar la ' + ej[0] + ' a B → decenas ' + ej[1] + ', unidades ' + ej[2] + ', B', zc[2] - 3, zc[1] + 3.6, 2.4, '600', '#2c4a6e', 'right');
-      var c0 = P.corr[0]; txt('Pregunta: decenas', 30 - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('unidades', c0.xUni - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('Respuesta nueva', c0.xOp - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555');
+      var lista = P.corrModo === 'lista', c0 = P.corr[0];
+      if (lista) {
+        txt('CORRECCIONES — si te equivocaste: rellena el número de la pregunta y la respuesta nueva', zc[0] + 3, zc[1] + 3.6, 2.6, '700', '#222');
+        var ejq = Math.min(7, P.filas.length);
+        txt('Ej.: cambiar la ' + ejq + ' a B → rellena ' + ejq + ' y B', zc[2] - 3, zc[1] + 3.6, 2.4, '600', '#2c4a6e', 'right');
+        txt('Pregunta que corriges', 30 - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('Respuesta nueva', c0.xOp - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555');
+      } else {
+        txt('CORRECCIONES — si te equivocaste: número de la pregunta (decenas y unidades) y la respuesta nueva', zc[0] + 3, zc[1] + 3.6, 2.6, '700', '#222');
+        var ej = P.filas.length >= 13 ? [13, '1', '3'] : [7, '0', '7'];   // un ejemplo a la derecha
+        txt('Ej.: cambiar la ' + ej[0] + ' a B → decenas ' + ej[1] + ', unidades ' + ej[2] + ', B', zc[2] - 3, zc[1] + 3.6, 2.4, '600', '#2c4a6e', 'right');
+        txt('Pregunta: decenas', 30 - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('unidades', c0.xUni - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('Respuesta nueva', c0.xOp - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555');
+      }
       P.corr.forEach(function (cc) {
         T().dibujar(g, X(cc.marca[0]), X(cc.marca[1]), X(M.fila), cc.cod, { solo: true });
         txt('C' + (cc.k + 1), 20, cc.y, 2.8, '700', '#333');
-        cc.dec.concat(cc.uni, cc.op).forEach(function (b) { g.beginPath(); g.arc(X(b.c[0]), X(b.c[1]), X(b.r), 0, Math.PI * 2); g.strokeStyle = '#8a8a8a'; g.lineWidth = X(0.25); g.stroke(); txt(b.v, b.c[0], b.c[1] + 0.1, b.r * 1.05, '600', '#b5b5b5', 'center'); });
-        g.strokeStyle = '#ddd'; g.lineWidth = X(0.2); [cc.xUni - 4.8, cc.xOp - 5.6].forEach(function (xs) { g.beginPath(); g.moveTo(X(xs), X(cc.y - 3.4)); g.lineTo(X(xs), X(cc.y + 3.4)); g.stroke(); });
+        cc.dec.concat(cc.uni, cc.preg, cc.op).forEach(function (b) { g.beginPath(); g.arc(X(b.c[0]), X(b.c[1]), X(b.r), 0, Math.PI * 2); g.strokeStyle = '#8a8a8a'; g.lineWidth = X(0.25); g.stroke(); txt(b.v, b.c[0], b.c[1] + 0.1, b.r * 1.05, '600', '#b5b5b5', 'center'); });
+        g.strokeStyle = '#ddd'; g.lineWidth = X(0.2); (lista ? [cc.xOp - 5.6] : [cc.xUni - 4.8, cc.xOp - 5.6]).forEach(function (xs) { g.beginPath(); g.moveTo(X(xs), X(cc.y - 3.4)); g.lineTo(X(xs), X(cc.y + 3.4)); g.stroke(); });
       });
     }
     P.filas.forEach(function (f) {
@@ -3365,12 +3384,13 @@ arrancar();
     var correcciones = [], vistas = {};
     (P.corr || []).forEach(function (cc, k) {
       var F = (corrF || [])[k]; if (!F) return;
-      var dd = decide(F[0], cc.dec.map(function (b) { return b.v; })), uu = decide(F[1], cc.uni.map(function (b) { return b.v; })), oo = decide(F[2], cc.op.map(function (b) { return b.v; }));
+      var vals = function (gr) { return gr.map(function (b) { return b.v; }); }, lst = cc.preg && cc.preg.length;
+      var dd = lst ? { r: '', duda: null } : decide(F[0], vals(cc.dec)), uu = lst ? decide(F[0], vals(cc.preg)) : decide(F[1], vals(cc.uni)), oo = decide(F[lst ? 1 : 2], vals(cc.op));
       if (!dd.r && !uu.r && !oo.r) return;   // sin usar
       var c = { k: k + 1, q: null, r: oo.r, duda: null }, prob = [];
       if (dd.duda || uu.duda || oo.duda) prob.push('marca ' + (dd.duda || uu.duda || oo.duda));
-      if (!uu.r) prob.push('falta la unidad del número de pregunta'); if (!oo.r) prob.push('falta la respuesta nueva');
-      var q = uu.r ? +(dd.r || '0') * 10 + +uu.r : 0;
+      if (!uu.r) prob.push(lst ? 'falta el número de la pregunta' : 'falta la unidad del número de pregunta'); if (!oo.r) prob.push('falta la respuesta nueva');
+      var q = !uu.r ? 0 : lst ? +uu.r : +(dd.r || '0') * 10 + +uu.r;
       if (uu.r && (q < 1 || q > P.filas.length)) prob.push('no hay pregunta ' + q);
       else if (q && P.filas[q - 1].t === 'num') prob.push('la ' + q + ' es numérica: corrígela a mano');
       else if (q && oo.r && LET.indexOf(oo.r) >= P.filas[q - 1].burbujas.length) prob.push('la ' + q + ' no tiene opción ' + oo.r);
@@ -3447,7 +3467,7 @@ arrancar();
       var pm = Hm(f.marca[0], f.marca[1]), m = cerca(pm, 6 * esc, function (x) { return x.n === f.q; }), d = null; if (m) anclas++;
       return { m: m, F: f.t === 'num' ? f.cols.map(function (c) { return c.b.map(function (b) { return leerB(b, d); }); }) : f.burbujas.map(function (b) { return leerB(b, d); }) };
     });
-    var corrF = (P.corr || []).map(function (cc) { return [cc.dec, cc.uni, cc.op].map(function (grupo) { return grupo.map(function (b) { return leerB(b); }); }); });
+    var corrF = (P.corr || []).map(function (cc) { return cc.grupos.map(function (grupo) { return grupo.map(function (b) { return leerB(b); }); }); });
     var out = resolver(P, lect.map(function (L) { return { m: !!L.m, F: L.F }; }), corrF); filas = out.filas;
     var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, correcciones: out.correcciones, corrMal: out.corrMal, corrF: corrF, anclas: anclas, esquinas: nE, umbral: out.umbral, lect: lect.map(function (L) { return { m: !!L.m, F: L.F }; }), filasN: P.filas.length, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
     var recorteMM = function (x0, y0, x1, y1, ancho) {   // un rectangulo de la hoja (mm), enderezado
