@@ -113,7 +113,12 @@
 <meta charset="utf-8">
 <!--
   index.html — Pase de lista sIAef
-  MARCA: SIAEF_PWA_UI_V39 (sobre SIAEF_PWA_UI_V38, SIAEF_PWA_UI_V37)
+  MARCA: SIAEF_PWA_UI_V40 (sobre SIAEF_PWA_UI_V39, SIAEF_PWA_UI_V38)
+
+  V40. CORRECCIONES en la hoja de respuestas (el estudiante pone el numero de la
+  pregunta y la respuesta nueva al pie): las lee omr.js; si una correccion
+  esta incompleta se muestra su recorte. Ademas, despues de revisar una hoja ya
+  no se vuelve a leer la misma (antes: bucle con «¿de quien es?»).
 
   V39. El escaneo de hojas ya no exige ver los codigos de cada renglon (con
   camaras de poca resolucion no se distinguen): basta la hoja completa. Dice
@@ -2874,7 +2879,7 @@ function pintarTarj(){
 }
 
 /* --- Hojas de respuesta de examenes en papel (V37) ------------------------- */
-var hj = { ex: null, leidas: {}, cola: [], fin: true, stream: null, buf: [], llave: null, visto: 0, pausa: false };
+var hj = { ex: null, leidas: {}, cola: [], fin: true, stream: null, buf: [], llave: null, visto: 0, pausa: false, asignadas: {} };
 var hjAC = null;
 function hjSonar(tipo){   // V38: sonido propio al leer (ok) o al detenerse (duda / no reconocida)
   try { hjAC = hjAC || new (window.AudioContext || window.webkitAudioContext)(); if (hjAC.state === 'suspended') hjAC.resume();
@@ -2889,6 +2894,7 @@ function hjAviso(tipo, txt, sub){   // V38: aviso grande y de color sobre la cam
   b.style.display = 'block'; b.style.background = c; b.innerHTML = '<div style="font-size:1.5rem;font-weight:800;line-height:1.2">' + esc(txt) + '</div>' + (sub ? '<div style="font-size:.9rem;margin-top:2px">' + esc(sub) + '</div>' : '');
   clearTimeout(b._t); if (tipo === 'ok') b._t = setTimeout(function (){ b.style.display = 'none'; }, 2600);
 }
+function hjEx(){ var pl = hj.ex.preguntas; return Array.isArray(pl) ? { preguntas: pl } : { preguntas: (pl && pl.preguntas) || [], correcciones: (pl && pl.correcciones) || 0 }; }   // V40: la plantilla trae tambien la zona de correcciones
 function hjLista(){ return (hj.ex && hj.ex.lista) || []; }
 function hjNombre(n){ var a = hjLista().filter(function (x){ return String(x[0]) === String(n); })[0]; return a ? a[1] : ''; }
 function htmlHojasTel(){
@@ -2915,14 +2921,15 @@ function hjGuardar(n, v, r, rev){
   marcarHojas();
 }
 function hjRevisar(R){   // dudas u hoja sin numero: se resuelven aqui mismo
-  hj.pausa = true; var ex = { preguntas: hj.ex.preguntas }, resp = R.filas.map(function (f){ return f.r; }), P = hj.ex.preguntas;
+  hj.pausa = true; var ex = hjEx(), resp = R.filas.map(function (f){ return f.r; }), P = ex.preguntas;
   var d = document.createElement('div'); d.id = 'hj-rev';
   d.style.cssText = 'position:absolute;left:0;right:0;bottom:0;max-height:78%;overflow:auto;background:#fff;color:#222;border-radius:14px 14px 0 0;padding:12px 12px calc(14px + env(safe-area-inset-bottom));z-index:3';
   var desc = !R.n || (hjLista().length && !hjNombre(R.n));
   hjSonar(desc ? 'mal' : 'duda'); hjAviso(desc ? 'mal' : 'duda', '⏸ ' + (R.n ? 'No. ' + R.n + (hjNombre(R.n) ? ' · ' + hjNombre(R.n) : '') : 'Hoja sin número'), desc ? (R.n ? 'Ese número no está en la lista: ¿de quién es?' : '¿De quién es?') : 'Resuelve las dudas para seguir');
   var h = '<div style="font-weight:700;margin-bottom:6px">⏸ ' + (R.n ? 'No. ' + R.n + ' ' + esc(hjNombre(R.n)) : 'Hoja sin número') + ' · versión ' + (R.v || 'A') + ' <span style="font-weight:400;color:#9a5b00">— no se lee otra hoja hasta resolver esta</span></div>';
   if (desc) h += '<div style="margin-bottom:8px">¿De quién es? <select id="hj-quien" style="font-size:1rem"><option value="">—</option>' + hjLista().map(function (a){ return '<option value="' + a[0] + '">' + a[0] + ' ' + esc(a[1]) + (hj.leidas[a[0]] ? ' ✓' : '') + '</option>'; }).join('') + '</select></div>';
-  R.filas.forEach(function (f, i){ if (!f.duda) return; var c = R.recorte(f.q, 520), p = P[i] || {};
+  (R.corrMal || []).forEach(function (cm){ var c = R.recorteCorr && R.recorteCorr(cm.k, 560); h += '<div style="border:1px solid #f0b429;background:#fff8e1;border-radius:10px;padding:6px;margin-bottom:8px"><div><b>Corrección C' + cm.k + '</b> · ' + esc(cm.duda) + '</div>' + (c ? '<img src="' + c.toDataURL('image/jpeg', 0.8) + '" style="width:100%;border-radius:6px;margin:4px 0">' : '') + '<div style="font-size:.8rem;color:#666">Si hace falta, corrige la pregunta en la computadora.</div></div>'; });
+  R.filas.forEach(function (f, i){ if (!f.duda) return; var c = /^corrección C(\d)/.test(f.duda) && R.recorteCorr ? R.recorteCorr(+RegExp.$1, 560) : R.recorte(f.q, 520), p = P[i] || {};
     h += '<div style="border:1px solid #f0b429;background:#fff8e1;border-radius:10px;padding:6px;margin-bottom:8px"><div><b>' + f.q + '</b> · ' + esc(f.duda) + '</div>' + (c ? '<img src="' + c.toDataURL('image/jpeg', 0.8) + '" style="width:100%;border-radius:6px;margin:4px 0">' : '') +
       (p.t === 'num' ? '<input data-hq="' + i + '" value="' + esc(f.r) + '" inputmode="decimal" style="font-size:1.1rem;width:120px">'
         : '<div style="display:flex;gap:6px;flex-wrap:wrap">' + 'ABCDEF'.slice(0, p.nop || 5).split('').concat(['']).map(function (l){ return '<button data-hq="' + i + '" data-l="' + l + '" style="min-width:44px;height:40px;border-radius:8px;border:1px solid #9aa;font-size:1rem;' + (f.r === l ? 'background:#2c4a6e;color:#fff' : 'background:#fff') + '">' + (l || '∅') + '</button>'; }).join('') + '</div>') + '</div>'; });
@@ -2932,11 +2939,12 @@ function hjRevisar(R){   // dudas u hoja sin numero: se resuelven aqui mismo
     Array.prototype.forEach.call(d.querySelectorAll('button[data-hq="' + i + '"]'), function (x){ var on = x === b; x.style.background = on ? '#2c4a6e' : '#fff'; x.style.color = on ? '#fff' : '#222'; }); });
   d.addEventListener('change', function (ev){ var t = ev.target; if (t.hasAttribute('data-hq')) resp[+t.getAttribute('data-hq')] = t.value.trim().replace(',', '.'); });
   $('hj-ok').addEventListener('click', function (){ var n = desc ? ($('hj-quien') && $('hj-quien').value) : R.n; if (!n) { hjSonar('mal'); alert('Elige de quién es la hoja.'); return; }
-    hjGuardar(String(n), R.v || 'A', resp, true); d.remove(); hj.pausa = false; });
-  $('hj-no').addEventListener('click', function (){ d.remove(); hj.pausa = false; hj.llave = null; $('hj-aviso').style.display = 'none'; marcarHojas(); });
+    if (!R.n) hj.asignadas[R.v + '|' + R.filas.map(function (f){ return f.r; }).join(',')] = String(n);
+    hjGuardar(String(n), R.v || 'A', resp, true); d.remove(); hj.pausa = false; hj.visto = performance.now(); hj.buf = []; });   // V40: la hoja que sigue a la vista no se relee (antes: bucle)
+  $('hj-no').addEventListener('click', function (){ d.remove(); hj.pausa = false; hj.visto = performance.now(); hj.buf = []; $('hj-aviso').style.display = 'none'; marcarHojas(); });
 }
 function escanearHojas(){
-  if ($('hj-cam') || !hj.ex) return; var O = window.SiaefOMR, ex = { preguntas: hj.ex.preguntas };
+  if ($('hj-cam') || !hj.ex) return; var O = window.SiaefOMR, ex = hjEx();
   var d = document.createElement('div'); d.id = 'hj-cam';
   d.style.cssText = 'position:fixed;inset:0;z-index:60;background:#000;color:#fff;display:flex;flex-direction:column';
   d.innerHTML = '<div style="position:relative;flex:1;overflow:hidden"><video id="hj-v" autoplay playsinline muted style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"></video><canvas id="hj-ov" style="position:absolute;left:0;top:0;pointer-events:none"></canvas>' +
@@ -2966,7 +2974,8 @@ function escanearHojas(){
       R.llave = llave; hj.buf.push(R); marcarHojas('Leyendo… ' + (R.n ? 'No. ' + R.n : 'sin número') + ' (' + hj.buf.length + '/3)');
       if (hj.buf.length < 3) return;
       R = O.combinar(ex, hj.buf); hj.buf = []; hj.llave = llave; hj.visto = ts;
-      if (!R.n || (hjLista().length && !hjNombre(R.n)) || R.filas.some(function (f){ return f.duda; })) { hjRevisar(R); return; }
+      if (!R.n && hj.asignadas[R.v + '|' + R.filas.map(function (f){ return f.r; }).join(',')]) { marcarHojas('✓ Esa hoja ya se asignó: pon la siguiente'); return; }
+      if (!R.n || (hjLista().length && !hjNombre(R.n)) || (R.corrMal || []).length || R.filas.some(function (f){ return f.duda; })) { hjRevisar(R); return; }
       hjGuardar(String(R.n), R.v || 'A', R.filas.map(function (f){ return f.r; }), false);
     };
     requestAnimationFrame(paso);
@@ -3212,12 +3221,28 @@ arrancar();
   'use strict';
   var T = function () { return raiz.SiaefTarjetas; };
   var W = 215.9, H = 279.4, LET = 'ABCDEF', ESQ = [97, 98, 99, 100], CODV = 91;
-  var M = { esq: 13, id: 11, fila: 6.2, rh: 9, bub: 6.2, sep: 8.4, numH: 6.6, numSep: 7.6, numR: 2.6 };
+  var M = { esq: 13, id: 11, fila: 6.2, rh: 9, bub: 6.2, sep: 8.4, numH: 6.6, numSep: 7.6, numR: 2.6, cH: 9.5, cSep: 6.6, cR: 2.6 }, CODC = 81;
 
   /* ---- plantilla: donde va cada cosa (mm) ---- */
   function plantilla(ex) {
     var P = { W: W, H: H, esquinas: [[16.5, 16.5], [W - 16.5, 16.5], [W - 16.5, H - 16.5], [16.5, H - 16.5]], id: [W - 52, 39], ver: [W - 34, 39], filas: [] };
-    var y0 = 60, y1 = H - 27, nc = 3, cw = (W - 20) / nc, col = 0, y = y0, preg = ex.preguntas || [];
+    // SIAEF_OMR_CORRECCIONES_V1: al pie, renglones para corregir (pregunta en dos digitos + respuesta nueva); codigos 81, 82…
+    var nCorr = Math.max(0, Math.min(5, +ex.correcciones || 0)), altoC = nCorr ? 8 + nCorr * M.cH : 0;
+    var y0 = 60, y1 = H - 27 - altoC, nc = 3, cw = (W - 20) / nc, col = 0, y = y0, preg = ex.preguntas || [];
+    P.corr = [];
+    if (nCorr) {
+      var nopMax = Math.max(2, Math.min(6, Math.max.apply(null, preg.map(function (pq) { return pq.t === 'num' ? 2 : (pq.nop || 5); }).concat([2])))), decMax = Math.min(6, Math.floor(preg.length / 10));
+      P.zonaC = [10, y1 + 2, W - 10, y1 + 2 + altoC];
+      for (var kc = 0; kc < nCorr; kc++) {
+        var yc = y1 + 9.5 + kc * M.cH + M.cH / 2, cc = { k: kc, cod: CODC + kc, marca: [14, yc], y: yc, dec: [], uni: [], op: [] }, xb = 30;
+        for (var a = 0; a <= decMax; a++) cc.dec.push({ c: [xb + a * M.cSep, yc], r: M.cR, v: String(a) });
+        xb = 30 + (decMax + 1) * M.cSep + 7; cc.xUni = xb;
+        for (var u = 0; u <= 9; u++) cc.uni.push({ c: [xb + u * M.cSep, yc], r: M.cR, v: String(u) });
+        xb += 10 * M.cSep + 9; cc.xOp = xb;
+        for (var o = 0; o < nopMax; o++) cc.op.push({ c: [xb + o * M.cSep, yc], r: M.cR, v: LET[o] });
+        P.corr.push(cc);
+      }
+    }
     preg.forEach(function (pq, i) {
       var q = i + 1, alto = pq.t === 'num' ? M.rh + 10 * M.numH + 2 : M.rh;
       if (y + alto > y1) { col++; y = y0; } if (col >= nc) { P.lleno = true; return; }
@@ -3250,7 +3275,19 @@ arrancar();
     txt('No. ' + (al.n || '___') + '    Versión ' + v + (op.grupo ? '    Grupo ' + op.grupo : '') + (op.fecha ? '    ' + op.fecha : ''), 12, 39.5, 3.4, '400');
     txt('Firma: ______________________', 12, 47, 3.2, '400', '#555');
     txt('No.', P.id[0], 30.5, 2.4, '400', '#777', 'center'); txt('Versión', P.ver[0], 30.5, 2.4, '400', '#777', 'center');
-    txt('Rellena por completo un círculo por pregunta con pluma o lápiz oscuro. Para cambiar una respuesta, borra bien. No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center');
+    txt(P.corr.length ? 'Rellena por completo un círculo por pregunta (pluma negra o azul). Si te equivocas, NO taches: usa CORRECCIONES al pie. No escribas sobre los cuadros negros.'
+      : 'Rellena por completo un círculo por pregunta con pluma o lápiz oscuro. Para cambiar una respuesta, borra bien. No escribas sobre los cuadros negros.', W / 2, 54, 2.7, '400', '#444', 'center');
+    if (P.corr.length) {
+      var zc = P.zonaC; g.strokeStyle = '#555'; g.lineWidth = X(0.35); g.setLineDash([X(1.2), X(0.8)]); g.strokeRect(X(zc[0]), X(zc[1]), X(zc[2] - zc[0]), X(zc[3] - zc[1])); g.setLineDash([]);
+      txt('CORRECCIONES — solo si te equivocaste: rellena el número de la pregunta y la respuesta nueva (reemplaza la del renglón)', zc[0] + 3, zc[1] + 3.6, 2.7, '700', '#222');
+      var c0 = P.corr[0]; txt('Pregunta: decenas', 30 - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('unidades', c0.xUni - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555'); txt('Respuesta nueva', c0.xOp - 2.5, c0.y - M.cH / 2 - 0.6, 2.1, '600', '#555');
+      P.corr.forEach(function (cc) {
+        T().dibujar(g, X(cc.marca[0]), X(cc.marca[1]), X(M.fila), cc.cod, { solo: true });
+        txt('C' + (cc.k + 1), 20, cc.y, 2.8, '700', '#333');
+        cc.dec.concat(cc.uni, cc.op).forEach(function (b) { g.beginPath(); g.arc(X(b.c[0]), X(b.c[1]), X(b.r), 0, Math.PI * 2); g.strokeStyle = '#8a8a8a'; g.lineWidth = X(0.25); g.stroke(); txt(b.v, b.c[0], b.c[1] + 0.1, b.r * 1.05, '600', '#b5b5b5', 'center'); });
+        g.strokeStyle = '#ddd'; g.lineWidth = X(0.2); [cc.xUni - 4.8, cc.xOp - 5.6].forEach(function (xs) { g.beginPath(); g.moveTo(X(xs), X(cc.y - 3.4)); g.lineTo(X(xs), X(cc.y + 3.4)); g.stroke(); });
+      });
+    }
     P.filas.forEach(function (f) {
       T().dibujar(g, X(f.marca[0]), X(f.marca[1]), X(M.fila), f.q, { solo: true });
       if (f.marca2) T().dibujar(g, X(f.marca2[0]), X(f.marca2[1]), X(M.fila), f.q, { solo: true });
@@ -3293,7 +3330,7 @@ arrancar();
 
   /* ---- de los rellenos a las respuestas, con los umbrales de ESTA hoja (SIAEF_OMR_UMBRAL_V2): una marca tenue
      pero pareja (lapiz, foto palida, escaner con tinte) se compara con las demas marcas de la misma hoja ---- */
-  function resolver(P, lect) {
+  function resolver(P, lect, corrF) {
     var maxs = [];
     lect.forEach(function (L, i) { (P.filas[i].t === 'num' ? L.F : [L.F]).forEach(function (F) { var mx = Math.max.apply(null, F); if (mx >= 0.13) maxs.push(mx); }); });
     maxs.sort(function (a2, b2) { return a2 - b2; });
@@ -3322,7 +3359,29 @@ arrancar();
         filas.push({ q: f.q, t: 'op', r: r2.r, duda: r2.duda, fills: lect[i].F, ancla: !!m });
       }
     });
-    return { filas: filas, umbral: { ref: ref, vacio: U0, debil: U1 } };
+    // SIAEF_OMR_CORRECCIONES_V1: cada correccion completa reemplaza la respuesta de su pregunta
+    var correcciones = [], vistas = {};
+    (P.corr || []).forEach(function (cc, k) {
+      var F = (corrF || [])[k]; if (!F) return;
+      var dd = decide(F[0], cc.dec.map(function (b) { return b.v; })), uu = decide(F[1], cc.uni.map(function (b) { return b.v; })), oo = decide(F[2], cc.op.map(function (b) { return b.v; }));
+      if (!dd.r && !uu.r && !oo.r) return;   // sin usar
+      var c = { k: k + 1, q: null, r: oo.r, duda: null }, prob = [];
+      if (dd.duda || uu.duda || oo.duda) prob.push('marca ' + (dd.duda || uu.duda || oo.duda));
+      if (!uu.r) prob.push('falta la unidad del número de pregunta'); if (!oo.r) prob.push('falta la respuesta nueva');
+      var q = uu.r ? +(dd.r || '0') * 10 + +uu.r : 0;
+      if (uu.r && (q < 1 || q > P.filas.length)) prob.push('no hay pregunta ' + q);
+      else if (q && P.filas[q - 1].t === 'num') prob.push('la ' + q + ' es numérica: corrígela a mano');
+      else if (q && oo.r && LET.indexOf(oo.r) >= P.filas[q - 1].burbujas.length) prob.push('la ' + q + ' no tiene opción ' + oo.r);
+      if (q) c.q = q; if (q && vistas[q]) prob.push('la ' + q + ' se corrigió dos veces'); if (q) vistas[q] = (vistas[q] || 0) + 1;
+      if (prob.length) c.duda = prob.join('; ');
+      correcciones.push(c);
+    });
+    correcciones.forEach(function (c) {
+      if (!c.q || !filas[c.q - 1]) return; var f = filas[c.q - 1];
+      if (c.duda) { f.duda = 'corrección C' + c.k + ': ' + c.duda; return; }
+      f.antes = f.r + (f.duda === 'doble' ? ' (doble)' : ''); f.r = c.r; f.duda = null; f.corr = c.k;
+    });
+    return { filas: filas, umbral: { ref: ref, vacio: U0, debil: U1 }, correcciones: correcciones, corrMal: correcciones.filter(function (c) { return c.duda && !c.q; }) };
   }
   /* ---- varias lecturas de la misma hoja (cuadros de la camara): se promedian los rellenos y se decide una vez.
      Quita el ruido de un cuadro movido o con reflejo. La primera lectura da todo lo demas (recorte, numero). ---- */
@@ -3332,8 +3391,9 @@ arrancar();
     var prom = function (k) { return rs.reduce(function (s0, r) { return s0 + k(r); }, 0) / rs.length; };
     var lect = base.lect.map(function (L, i) { return { m: rs.some(function (r) { return r.lect[i].m; }),
       F: Array.isArray(L.F[0]) ? L.F.map(function (col, j) { return col.map(function (x, k) { return prom(function (r) { return r.lect[i].F[j][k]; }); }); }) : L.F.map(function (x, k) { return prom(function (r) { return r.lect[i].F[k]; }); }) }; });
-    var out = resolver(P, lect), o = {}; Object.keys(base).forEach(function (k) { o[k] = base[k]; });
-    o.filas = out.filas; o.umbral = out.umbral; o.lect = lect; o.cuadros = rs.length; return o;
+    var corrF = (base.corrF || []).map(function (G0, k) { return G0.map(function (gr, j) { return gr.map(function (x, i) { return prom(function (r) { return ((r.corrF || [])[k] || [])[j] ? r.corrF[k][j][i] : x; }); }); }); });
+    var out = resolver(P, lect, corrF), o = {}; Object.keys(base).forEach(function (k) { o[k] = base[k]; });
+    o.filas = out.filas; o.umbral = out.umbral; o.correcciones = out.correcciones; o.corrMal = out.corrMal; o.lect = lect; o.corrF = corrF; o.cuadros = rs.length; return o;
   }
 
   /* ---- leer una hoja ---- */
@@ -3364,6 +3424,7 @@ arrancar();
     var pares = [];
     esq.forEach(function (m, i) { if (m) pares.push([P.esquinas[i], [m.cx, m.cy]]); });
     if (mid) pares.push([P.id, [mid.cx, mid.cy]]); if (mv) pares.push([P.ver, [mv.cx, mv.cy]]);
+    (P.corr || []).forEach(function (cc) { var m = cerca(Hm(cc.marca[0], cc.marca[1]), 16 * esc, function (x) { return x.n === cc.cod; }); if (m) pares.push([cc.marca, [m.cx, m.cy]]); });
     P.filas.forEach(function (f) { [f.marca, f.marca2].forEach(function (mk) { if (!mk) return; var m = cerca(Hm(mk[0], mk[1]), 16 * esc, function (x) { return x.n === f.q; }); if (m) pares.push([mk, [m.cx, m.cy]]); }); });   // el codigo dice que renglon es: se busca con holgura
     if (pares.length >= 8) for (var it2 = 0; it2 < 2; it2++) {
       var H2 = homografiaN(pares); if (!H2) break;
@@ -3384,15 +3445,23 @@ arrancar();
       var pm = Hm(f.marca[0], f.marca[1]), m = cerca(pm, 6 * esc, function (x) { return x.n === f.q; }), d = null; if (m) anclas++;
       return { m: m, F: f.t === 'num' ? f.cols.map(function (c) { return c.b.map(function (b) { return leerB(b, d); }); }) : f.burbujas.map(function (b) { return leerB(b, d); }) };
     });
-    var out = resolver(P, lect.map(function (L) { return { m: !!L.m, F: L.F }; })); filas = out.filas;
-    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, anclas: anclas, esquinas: nE, umbral: out.umbral, lect: lect.map(function (L) { return { m: !!L.m, F: L.F }; }), filasN: P.filas.length, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
-    res.recorte = function (q, ancho) {   // imagen del renglon q, enderezada (para revisar una duda)
-      var f = P.filas[q - 1]; if (!f) return null; var y0 = f.marca[1] - M.rh / 2 - 0.5, y1 = f.t === 'num' ? f.marca[1] + M.rh / 2 + 10 * M.numH + 3 : f.marca[1] + M.rh / 2 + 0.5, x0 = f.marca[0] - 4, x1 = x0 + (W - 20) / 3;
+    var corrF = (P.corr || []).map(function (cc) { return [cc.dec, cc.uni, cc.op].map(function (grupo) { return grupo.map(function (b) { return leerB(b); }); }); });
+    var out = resolver(P, lect.map(function (L) { return { m: !!L.m, F: L.F }; }), corrF); filas = out.filas;
+    var res = { ok: true, n: mid ? mid.n : null, v: mv ? LET[mv.n - CODV] : null, filas: filas, correcciones: out.correcciones, corrMal: out.corrMal, corrF: corrF, anclas: anclas, esquinas: nE, umbral: out.umbral, lect: lect.map(function (L) { return { m: !!L.m, F: L.F }; }), filasN: P.filas.length, esc: esc, w: w, h: h, puntos: puntos, H: Hm, cv: G.cv, marcas: marcas };
+    var recorteMM = function (x0, y0, x1, y1, ancho) {   // un rectangulo de la hoja (mm), enderezado
       var ow = ancho || 320, oh = Math.round(ow * (y1 - y0) / (x1 - x0)), c2 = document.createElement('canvas'); c2.width = ow; c2.height = oh;
       var src = G.cv.getContext('2d').getImageData(0, 0, w, h).data, cx2 = c2.getContext('2d'), out = cx2.createImageData(ow, oh);
       for (var yy = 0; yy < oh; yy++) for (var xx = 0; xx < ow; xx++) { var pt = Hm(x0 + (x1 - x0) * xx / ow, y0 + (y1 - y0) * yy / oh), xi = Math.round(pt[0]), yi = Math.round(pt[1]), o = (yy * ow + xx) * 4;
         if (xi < 0 || yi < 0 || xi >= w || yi >= h) { out.data[o] = out.data[o + 1] = out.data[o + 2] = 200; } else { var si = (yi * w + xi) * 4; out.data[o] = src[si]; out.data[o + 1] = src[si + 1]; out.data[o + 2] = src[si + 2]; } out.data[o + 3] = 255; }
       cx2.putImageData(out, 0, 0); return c2;
+    };
+    res.recorte = function (q, ancho) {   // imagen del renglon q, enderezada (para revisar una duda)
+      var f = P.filas[q - 1]; if (!f) return null; var y0 = f.marca[1] - M.rh / 2 - 0.5, y1 = f.t === 'num' ? f.marca[1] + M.rh / 2 + 10 * M.numH + 3 : f.marca[1] + M.rh / 2 + 0.5, x0 = f.marca[0] - 4, x1 = x0 + (W - 20) / 3;
+      return recorteMM(x0, y0, x1, y1, ancho);
+    };
+    res.recorteCorr = function (k, ancho) {   // el renglon k (1, 2…) de CORRECCIONES; sin k, toda la zona
+      if (!P.zonaC) return null; if (!k) return recorteMM(P.zonaC[0], P.zonaC[1], P.zonaC[2], P.zonaC[3], ancho || 560);
+      var cc = P.corr[k - 1]; return cc ? recorteMM(10, cc.y - M.cH / 2 - 2.6, W - 10, cc.y + M.cH / 2 - 0.4, ancho || 560) : null;
     };
     return res;
   }
